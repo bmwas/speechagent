@@ -153,6 +153,27 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "id": 7,
+      "title": "MiniCPM-o 5.5 silent lane (newest first)",
+      "type": "logs",
+      "gridPos": { "h": 16, "w": 24, "x": 0, "y": 32 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none"
+      },
+      "targets": [
+        {
+          "expr": "{compose_project=\"speechagent\", event=~\"mc55.filler|mc55.leak|mc55.tool_call|mc55.tool_result|mc55.look|mc55.steer|mc55.case_start|mc55.case_pass|mc55.case_fail|mc55.test_done|mc55.rehearse_start|mc55.rehearse_done|vad.bot_cut_in\"}",
+          "queryType": "range",
+          "refId": "A"
+        }
+      ]
     }
   ],
   "refresh": "5s",

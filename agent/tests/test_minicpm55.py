@@ -9,7 +9,9 @@ import os
 import sys
 import tempfile
 import time
+import types
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -25,7 +27,11 @@ import minicpm55  # noqa: E402
 from fake_o5_engine import FakeEngine, serve  # noqa: E402
 from frame_stack import LINE, FrameStacker, crop_4_3  # noqa: E402
 from interview_tools import InterviewTools  # noqa: E402
-from minicpm55 import MiniCPM55Engine  # noqa: E402
+from minicpm55 import FILLER, LEAK, MiniCPM55Engine  # noqa: E402
+from duplex_style import SHORT_PROTOCOL, STYLES, extract, framing, protocol  # noqa: E402
+from mc55_bench import Rig, assets  # noqa: E402
+from mse_cases import ALL, EXPECT, LINES, explain  # noqa: E402
+from mse_desk import LOCAL, TOPICS, Answer, MseDesk, catalogue, clock, lean_specs, make_tools, msestream_specs, problem, rules, to_msestream  # noqa: E402
 
 LOUD = (np.sin(np.arange(320) * 0.3) * 6000).astype("<i2").tobytes()
 QUIET = b"\0" * 640
@@ -271,6 +277,71 @@ class ToolTests(Base):
         await asyncio.sleep(0.8)
         self.assertEqual((self.fake.results, self.fake.closed), ([], []))
 
+    async def test_long_call_is_written_across_seconds_while_it_talks(self) -> None:
+        """Budget 25 tokens a second: speech goes on while thought and call are written."""
+        long_note = "x" * 260
+        plan = {1: {"think": "Worth keeping."}, 2: {"calls": [{"name": "note", "arguments": {"text": long_note}}]}}
+        self.fake.script = lambda now: {"say": "go on ", **plan.get(now["unit"], {})} if now["unit"] < 9 else {}
+        await self.begin(tools=MseDesk("lean"))
+        await self.mic(14, True)
+        call = next(e for e in self.eng.events if e["event"] == "tool_call")
+        self.assertGreaterEqual(call["write_units"], 3)
+        self.assertEqual(call["while_speaking"], 1)
+        both = self.eng.duplex_summary()
+        for what in ("talking", "and_seeing", "and_hearing_them", "and_calling", "and_thinking", "and_getting_results"):
+            self.assertGreater(both[what], 0, what)
+        self.assertEqual(self.eng.tools.notes[0]["note"], long_note)
+        self.assertEqual([x["what"] for x in self.eng.lane][:3], ["thought", "call", "result"])
+
+    async def test_same_call_twice_is_worked_on_once_and_both_are_answered(self) -> None:
+        ask = {"name": "get_time", "arguments": {"city": "Nairobi"}}
+        self.fake.script = lambda now: {"calls": [ask, dict(ask)]} if now["unit"] == 1 else {}
+        desk = MseDesk("lean", {"get_time": Answer("ok", "It is noon.", 0.3)})
+        await self.begin(tools=desk)
+        await self.mic(12, False)
+        self.assertEqual(len(desk.calls), 1)
+        self.assertEqual(sorted(json.loads(r["content"])["status"] for r in self.fake.results), ["already_running", "ok"])
+        self.assertEqual(self.fake.closed, [])
+
+    async def test_late_tool_is_answered_in_time_and_told_later(self) -> None:
+        self.fake.script = lambda now: {"calls": [{"name": "get_time", "arguments": {"city": "Rome"}}]} if now["unit"] == 1 else {}
+        await self.begin(tools=MseDesk("lean", {"get_time": Answer("ok", "It is noon.", 0.7)}))
+        self.eng.tool_timeout_s = 0.2
+        await self.mic(16, False)
+        self.assertEqual([json.loads(r["content"])["status"] for r in self.fake.results], ["late"])
+        self.assertIn("It is noon.", self.fake.injected[-1])
+        self.assertEqual((self.eng.stats["tool_late"], self.fake.closed), (1, []))
+
+    async def test_guidance_newest_wins_and_is_rationed(self) -> None:
+        await self.begin(tools=MseDesk("lean"))
+        self.eng.steer_every_s = 0.6
+        for text in ("ask about sleep", "ask about appetite", "ask about energy"):
+            await self.eng.steer(text)
+        await self.mic(2, False)
+        await self.eng.steer("ask about work")
+        await self.eng.steer("ask about home")
+        await self.mic(2, False)
+        self.assertEqual(len(self.fake.injected), 1)
+        self.assertTrue(self.fake.injected[0].endswith("ask about energy"))
+        await self.mic(7, False)
+        await self.eng.steer("ask about home")  # nothing new
+        await self.mic(8, False)
+        self.assertEqual([x.rsplit(": ", 1)[1] for x in self.fake.injected], ["ask about energy", "ask about home"])
+
+    async def test_leak_is_noticed(self) -> None:
+        self.fake.script = lambda now: {1: {"say": "Let me use get_time. ", "end": True}, 3: {"say": "How is your sleep? ", "end": True}}.get(now["unit"])
+        await self.begin(tools=MseDesk("lean"))
+        await self.mic(22, False)
+        self.assertEqual(self.eng.stats["leaks"], 1)
+
+    async def test_think_off_uses_the_other_wording(self) -> None:
+        await self.begin(tools=MseDesk("lean"), think="off", budget=(80, 45))
+        init = self.fake.inits[0]
+        self.assertIn("[Current State] no_think, fast spoken responses", init["system"]["segments"][0]["text"])
+        self.assertIn("# Tools", init["system"]["segments"][1]["text"])
+        self.assertEqual(init["config"]["unit_policy"]["non_spoken_budgets_while_speaking"], [45])
+        self.assertEqual([t["function"]["name"] for t in init["system"]["tools"]], [t["function"]["name"] for t in lean_specs()])
+
     async def test_unknown_tool_and_bad_arguments_still_answer(self) -> None:
         t = InterviewTools(delay_s=0)
         self.assertIn("error", json.loads(await t.run("nope", None)))
@@ -327,6 +398,192 @@ class FrameTests(unittest.TestCase):
             ]
             best = min(grids, key=lambda g: abs(math.log(w / h) - math.log(g[0] / g[1])))
             self.assertEqual(best, (side, side))
+
+
+class HoldTests(unittest.TestCase):
+    """A listening sound over the interviewer's speech is not an interruption; talking on is."""
+
+    def interrupts_after(self, pattern: str, needs_voice: bool = True, rms: float = 2000.0) -> float | None:
+        """One character is 0.1 s: # voice, . silence. Silero says start 0.2 s in and stop 1.2 s after the last."""
+        import barge_in
+
+        with patch.multiple(barge_in, HOLD_NEEDS_VOICE=needs_voice, INTERRUPT_MIN_S=0.7):
+            vad = barge_in.LiveKitSileroVad()
+            vad.bot_playing = True
+            last = len(pattern.rstrip("."))
+            for i, mark in enumerate(pattern.ljust(last + 14, ".")):
+                now = 100 + i / 10
+                vad.last_rms = rms if mark == "#" else 20.0
+                if vad._pending_start:
+                    vad._count_voice(vad.last_rms, 0.1, now)
+                kind = "start" if i == 2 else "stop" if i == last + 12 else "inference_done"
+                if vad.apply_event(kind, now=now) == "start":
+                    return round(i / 10, 1)
+        return None
+
+    def test_mm_hm_does_not_interrupt(self) -> None:
+        self.assertIsNone(self.interrupts_after("#######"))
+        self.assertIsNone(self.interrupts_after("#######.......#######"))
+
+    def test_talking_on_does(self) -> None:
+        self.assertAlmostEqual(self.interrupts_after("####################"), 0.9, delta=0.11)
+        self.assertAlmostEqual(self.interrupts_after("####################", rms=250.0), 0.9, delta=0.11)
+        self.assertAlmostEqual(self.interrupts_after("####....############"), 1.3, delta=0.11)
+
+    def silenced_after(self, pattern: str, bot_at: int) -> float | None:
+        """The patient is in mid-turn and the bot begins at step ``bot_at``."""
+        import barge_in
+
+        with patch.multiple(barge_in, HOLD_NEEDS_VOICE=True, INTERRUPT_MIN_S=0.7):
+            vad = barge_in.LiveKitSileroVad()
+            vad.last_rms = 2000
+            vad._emit_start(100.0)
+            for i, mark in enumerate(pattern):
+                vad.bot_playing = i >= bot_at
+                if vad._talked_over(2000.0 if mark == "#" else 60.0, 0.1, 100 + i / 10):
+                    return round((i - bot_at) / 10, 1)
+        return None
+
+    def test_bot_that_began_in_a_pause_is_silenced_if_the_patient_goes_on(self) -> None:
+        self.assertAlmostEqual(self.silenced_after("#####......#############", 10), 0.9, delta=0.21)
+        self.assertAlmostEqual(self.silenced_after("####################", 5), 0.8, delta=0.11)
+        self.assertIsNone(self.silenced_after("##########....................", 5))  # they were just finishing
+        self.assertIsNone(self.silenced_after("#####......#######..........", 9))  # "mm-hm"
+
+    def test_other_backends_keep_their_behaviour(self) -> None:
+        self.assertAlmostEqual(self.interrupts_after("#######", needs_voice=False), 0.9, delta=0.11)
+
+
+class SilentLaneTests(unittest.IsolatedAsyncioTestCase):
+    def test_every_style_names_the_slots_and_quiet_forbids_the_announcement(self) -> None:
+        for style in STYLES:
+            for think in ("on", "off"):
+                for camera in (True, False):
+                    text = framing(style, think, camera)
+                    self.assertIn("ai_non_spoken_slot", text)
+                    self.assertEqual("user_video_slot" in text, camera, (style, think))
+                    self.assertNotIn("{", text)
+        state = framing("quiet", "on", True).rsplit("[Current State]", 1)[1]
+        self.assertIn("cautious spoken responses, fast tool calls", state)
+        self.assertIn("early response allowed for ai_non_spoken", state)
+
+    def test_protocol_text_is_checked_before_it_is_used(self) -> None:
+        with self.assertRaises(ValueError):
+            extract(b"something else")
+        with patch.dict(os.environ, {"MC55_DIR": "/nowhere"}):
+            self.assertEqual(protocol(), SHORT_PROTOCOL)
+
+    def test_announcements_are_found_and_ordinary_talk_is_not(self) -> None:
+        for bad in ("Let me check that.", "One moment.", "Hmm. That sounds hard.", "Okay. Mm-hm.", "I'll make a note of that.", "I'm looking that up.",
+                    "Hold on.", "Just a second.", "Let me just take a look.", "Um, how is your sleep?"):  # fmt: skip
+            self.assertIsNotNone(FILLER.search(bad), bad)
+        for good in ("How is your sleep?", "Take your time.", "Tell me more about that moment.", "What do you think about at night?", "Let me ask you about work.",
+                     "Did you write that down?", "Is there anyone who checks on you?", "Of course."):  # fmt: skip
+            self.assertIsNone(FILLER.search(good), good)
+
+    def test_look_closer_enlarges_one_part_and_ends(self) -> None:
+        f = FrameStacker(4, "low")
+        img = Image.new("RGB", (960, 720), (0, 0, 0))
+        img.paste((255, 255, 255), (576, 0, 960, 720))  # the right 40 percent is white
+        f.offer(img.tobytes(), img.size, now=100.0)
+        grid, small = f.compose(100.1), Image.open(io.BytesIO(f.compose(100.1).jpeg)).size
+        f.focus("right", 4.0, now=100.1)
+        near = f.compose(100.2)
+        big = Image.open(io.BytesIO(near.jpeg))
+        self.assertEqual((grid.slices, near.slices, near.frames, big.size), (1, 4, 1, (896, 672)))
+        self.assertGreater(big.size[0], small[0])
+        self.assertGreater(np.asarray(big.convert("L")).mean(), 150)  # two thirds white now
+        f.offer(img.tobytes(), img.size, now=105.0)
+        self.assertEqual(f.compose(105.0).slices, 1)
+
+    def test_a_gap_in_its_speech_around_a_call_is_measured(self) -> None:
+        rig = Rig(types.SimpleNamespace(events=[], stats={}))
+        # speaks 0 to 10 s with a hole from 5.0 to 6.2; the patient speaks from 12 to 13
+        rig.loud = [(i / 50, 12 <= i / 50 < 13, i / 50 < 10 and not 5 <= i / 50 < 6.2) for i in range(700)]
+        self.assertAlmostEqual(rig.break_at(5.1), 1.2, delta=0.05)
+        self.assertAlmostEqual(rig.break_at(2.0), 0.02, delta=0.02)
+        self.assertIsNone(rig.break_at(12.5))
+        self.assertEqual([rig.during(t) for t in (2.0, 12.5, 11.0)], ["talking", "listening", "silence"])
+        rig.engine.events.append({"t": 5.1, "event": "turn"})  # it had finished, and began again: not a break
+        self.assertLess(rig.break_at(5.1), 0.1)
+
+    def test_every_case_is_complete(self) -> None:
+        ids = [c.id for c in ALL]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(set(ids), set(EXPECT))
+        guide = Path(__file__).resolve().parents[2] / "docs" / "MINICPM55_CASES.md"
+        text = explain()
+        for c in ALL:
+            self.assertIn(f"### {c.id}:", text)
+            for step, *a in c.steps:
+                if step == "say":
+                    self.assertTrue((assets() / f"{a[0]}.wav").is_file(), a[0])
+                    self.assertIn(a[0], LINES)
+        if guide.is_file():  # not in the container
+            self.assertEqual(guide.read_text(encoding="utf-8").strip(), text.strip(), "write it again: python3 agent/src/mse_cases.py > docs/MINICPM55_CASES.md")
+
+
+# msestream's own tool list is not in this repository: MC55_DIR=models/minicpm55 to include these.
+needs_copy = unittest.skipUnless(catalogue().is_file(), "msestream's tool list is not copied")
+
+
+class DeskTests(unittest.IsolatedAsyncioTestCase):
+    SAMPLES = {
+        "note": {"text": "four hours of sleep"}, "ask_item": {"item": "sleep"}, "check_visibility": {},
+        "request_specialist": {"who": "observer", "question": "Is he tearful?"},
+        "look_closer": {"part": "right"}, "recall_visit_moments": {"query": "sleep"}, "get_time": {"city": "Nairobi"},
+        "show_message": {"text": "Tuesday at nine"}, "clear_message": {},
+        "escalate_safety_alert": {"kind": "si", "text": "better off without me"},
+    }  # fmt: skip
+
+    def test_lean_calls_pass_their_own_check(self) -> None:
+        self.assertEqual({t["function"]["name"] for t in lean_specs()}, set(self.SAMPLES))
+        for name, args in self.SAMPLES.items():
+            self.assertEqual(problem(name, args, lean_specs()), "", name)
+
+    def test_without_the_copy_the_page_falls_back_to_lean(self) -> None:
+        with patch.dict(os.environ, {"MC55_DIR": "/nowhere", "MC55_TOOLSET": "msestream"}), self.assertLogs("mse_desk"):
+            self.assertEqual(make_tools().menu, "lean")
+
+    @needs_copy
+    def test_every_lean_call_is_one_msestream_accepts(self) -> None:
+        exact = msestream_specs()
+        topics = next(t["function"]["parameters"]["properties"]["item"]["enum"] for t in exact if t["function"]["name"] == "ask_item")
+        self.assertEqual(set(TOPICS), set(topics))
+        for name, args in self.SAMPLES.items():
+            if name in LOCAL:
+                continue
+            self.assertEqual(problem(name, to_msestream(name, args), exact), "", name)
+        for who in ("examiner", "formulator"):
+            self.assertEqual(problem("request_specialist", to_msestream("request_specialist", {"who": who, "question": "q"}), exact), "")
+
+    def test_rules_name_only_tools_that_exist(self) -> None:
+        for menu in ("lean", "msestream") if catalogue().is_file() else ("lean",):
+            desk = MseDesk(menu)
+            for name in desk.names:
+                self.assertIn(name, desk.rules())
+        self.assertNotIn("get_time", rules(["note"]))
+
+    async def test_refuses_bad_calls_and_never_invents(self) -> None:
+        desk = MseDesk("lean")
+        for name, args in (("nope", {}), ("get_time", {}), ("get_time", "not json"), ("ask_item", {"item": "shoes"}), ("note", {"text": "a", "x": 1})):
+            self.assertEqual((await desk.answer(name, args)).status, "refused", name)
+        self.assertEqual((await desk.answer("get_time", {"city": "Atlantis"})).status, "unavailable")
+        self.assertEqual((await desk.answer("recall_visit_moments", {"query": "sleep"})).status, "nothing_found")
+        await desk.answer("note", {"text": "four hours of sleep"})
+        self.assertIn("four hours", (await desk.answer("recall_visit_moments", {"query": "sleep"})).text)
+        await desk.answer("show_message", {"text": "Tuesday at nine"})
+        self.assertEqual(desk.screen, "Tuesday at nine")
+        await desk.answer("clear_message", {})
+        self.assertEqual(desk.screen, "")
+
+    def test_clock_and_leak_words(self) -> None:
+        now = datetime(2026, 12, 29, 16, 42, tzinfo=timezone.utc)
+        self.assertEqual(clock("Nairobi, Kenya", now), "It is seven forty-two in the evening in Nairobi.")
+        self.assertEqual(clock("Houston", now), "It is ten forty-two in the morning in Houston.")
+        self.assertEqual(clock("Atlantis", now), "")
+        self.assertIsNone(LEAK.search("Let me check the time. Did you notice anything? I can note that you sleep little."))
+        self.assertIsNotNone(LEAK.search("The observer says you look tired."))
 
 
 class ServerTests(unittest.IsolatedAsyncioTestCase):

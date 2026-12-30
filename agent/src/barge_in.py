@@ -24,6 +24,12 @@ MIC_GATE_RMS = float(os.environ.get("VAD_MIN_VOLUME", "0.01")) * 32768.0
 MIC_GATE_MIN = 80.0
 MIC_GATE_MULT = 3.5
 INTERRUPT_MIN_S = float(os.environ.get("VAD_INTERRUPT_MIN_S", "0.50"))
+# 1 = while the bot talks, count the patient's voice and not the clock. Silero reports the end of
+# speech VAD_STOP_SECS late, so by the clock alone a short "mm-hm" becomes an interruption.
+# Set for MiniCPM-o 5.5, which hears the patient itself while it speaks. Off for the other backends.
+HOLD_NEEDS_VOICE = (os.environ.get("VAD_HOLD_NEEDS_VOICE") or "0").strip().lower() in ("1", "true", "yes", "on")
+HOLD_GAP_S = 0.5  # a longer pause than this starts the count again
+HOLD_ONSET_S = 0.2  # what Silero takes to notice a voice; a second "mm-hm" gets the same allowance
 
 
 class EnergyVad:
@@ -158,6 +164,9 @@ class LiveKitSileroVad:
         self.frame_seq = 0
         self._pending_start = False
         self._hold_until = 0.0
+        self._voiced_s = self._voice_peak = self._t_voice = 0.0
+        self._bot_was_playing = False
+        self._bot_cut_in = False  # it began while the patient was still in mid-turn
         self._speech_start: float | None = None
         self._edges: deque[str] = deque()
         self._stream: Any = None
@@ -181,6 +190,7 @@ class LiveKitSileroVad:
             if self.bot_playing:
                 self._pending_start = True
                 self._hold_until = now + INTERRUPT_MIN_S
+                self._voiced_s, self._voice_peak, self._t_voice = 0.0, float(self.last_rms), now
                 trace_stream(
                     "speech",
                     "vad.echo_hold",
@@ -215,6 +225,8 @@ class LiveKitSileroVad:
         self._pending_start = False
         self._hold_until = 0.0
         self._speech_start = now
+        if not self.bot_playing:
+            self._voice_peak = float(self.last_rms)
         trace_stream(
             "speech",
             "vad.start",
@@ -227,15 +239,43 @@ class LiveKitSileroVad:
     def _maybe_release_hold(self, now: float) -> str | None:
         if not self._pending_start or self.speaking:
             return None
+        if self.bot_playing and HOLD_NEEDS_VOICE:
+            return self._emit_start(now) if self._voiced_s >= INTERRUPT_MIN_S else None
         if self.bot_playing and now < self._hold_until:
             return None
         return self._emit_start(now)
+
+    def _count_voice(self, rms: float, seconds: float, now: float) -> None:
+        if now - self._t_voice > HOLD_GAP_S:
+            self._voiced_s = -HOLD_ONSET_S
+        self._voice_peak = max(self._voice_peak, rms)
+        if rms >= max(MIC_GATE_MIN, 0.2 * self._voice_peak):  # against their own voice: soft speakers count too
+            self._voiced_s += seconds
+            self._t_voice = now
+
+    def _talked_over(self, rms: float, seconds: float, now: float) -> bool:
+        """The bot began in a pause and the patient goes on. There is no new "start" then, so count here."""
+        if self.bot_playing and self.speaking and not self._bot_was_playing:
+            self._bot_cut_in, self._voiced_s, self._t_voice = True, -HOLD_ONSET_S, now
+        elif not (self.bot_playing and self.speaking):
+            self._bot_cut_in = False
+        self._bot_was_playing = self.bot_playing
+        if self._pending_start or self._bot_cut_in:
+            self._count_voice(rms, seconds, now)
+        elif self.speaking:
+            self._voice_peak = max(self._voice_peak, rms)
+        if not (self._bot_cut_in and self._voiced_s >= INTERRUPT_MIN_S):
+            return False
+        self._bot_cut_in = False
+        trace_stream("speech", "vad.bot_cut_in", rms=int(rms), voiced_s=round(self._voiced_s, 2))
+        return True
 
     def feed(self, pcm16: bytes) -> str | None:
         rms = pcm_rms(pcm16)
         self.last_rms = rms
         self.frame_seq += 1
         now = time.monotonic()
+        talked_over = HOLD_NEEDS_VOICE and self._talked_over(rms, len(pcm16) / 32000, now)
         if hires_enabled():
             trace_stream(
                 "speech",
@@ -263,6 +303,8 @@ class LiveKitSileroVad:
         if silero_edge:
             self._assist_active = False
             return silero_edge
+        if talked_over:
+            return "start"
         if energy_edge == "start" and not self.speaking:
             # Energy assist exists so Silero cannot drop a quiet "hello".
             # While the bot still occupies the floor (including Qwen vocoder

@@ -1,6 +1,16 @@
 import { useEffect, useState } from "react";
 import type { VoiceFamily } from "./voices";
 
+type LaneEntry = {
+  what: string;
+  name?: string;
+  text?: string;
+  ms?: number;
+  during?: "talking" | "listening" | "silence";
+  ago_s: number;
+};
+const DURING = { talking: "while it talked", listening: "while you talked", silence: "in silence" };
+
 type LiveData = {
   ok: boolean;
   floor?: string;
@@ -27,6 +37,11 @@ type LiveData = {
   lag_units?: number;
   tool_calls?: number;
   barges?: number;
+  lane?: LaneEntry[];
+  both?: Record<string, number>;
+  screen?: string;
+  calls_while?: Record<string, number>;
+  fillers?: number;
   // Common
   ring_ms?: number;
   mic_age_ms?: number;
@@ -147,7 +162,7 @@ export default function FloorMetrics({ connected, room }: Props) {
   // Common metrics
   if (live.ring_ms != null && live.ring_ms > 0) chips.push({ label: "ring", value: `${live.ring_ms}ms` });
 
-  return (
+  const strip = (
     <div className="floor-strip">
       <div className="floor-actors">
         <div className={`floor-actor ${userActive ? "active" : ""}`}>
@@ -171,6 +186,60 @@ export default function FloorMetrics({ connected, room }: Props) {
             </span>
           ))}
         </div>
+      )}
+    </div>
+  );
+  if (backend !== "minicpm55" || live.mode !== "tools") return strip;
+  return (
+    <>
+      {strip}
+      <SilentLane live={live} />
+    </>
+  );
+}
+
+// MiniCPM-o 5.5: what it thinks and does without a word, beside its speech.
+function SilentLane({ live }: { live: LiveData }) {
+  const lane = live.lane ?? [];
+  const n = (key: string) => live.both?.[key] ?? 0;
+  const c = (key: string) => live.calls_while?.[key] ?? 0;
+  return (
+    <div className="tool-lane">
+      <div className="tool-lane-head">
+        <div>
+          Silent calls: {c("talking")} while it talked, {c("listening")} while you talked, {c("silence")} in silence.
+          Announced aloud: <b className={live.fillers ? "lane-bad" : ""}>{live.fillers ?? 0}</b>
+        </div>
+        <div>
+          It talked for {n("talking")} s. In those same seconds: seeing {n("and_seeing")}, hearing you{" "}
+          {n("and_hearing_them")}, thinking {n("and_thinking")}, calling {n("and_calling")}, getting results{" "}
+          {n("and_getting_results")}
+        </div>
+        <div>
+          You talked for {n("listening")} s. In those same seconds: thinking {n("listening_thinking")}, calling{" "}
+          {n("listening_calling")}
+        </div>
+      </div>
+      {live.screen && <div className="tool-lane-screen">On screen: {live.screen}</div>}
+      {lane.length === 0 ? (
+        <p className="muted">No thoughts or calls yet. Tell it something about your sleep, or hold something up.</p>
+      ) : (
+        <ul>
+          {[...lane].reverse().map((e, i) => (
+            <li key={i} className={`lane-${e.what.replace(/ /g, "-")}`}>
+              <span className="lane-what">{e.what}</span>
+              <span className="lane-text">
+                {e.name ? <b>{e.name} </b> : null}
+                {e.text}
+              </span>
+              <span className="lane-when">
+                {e.during ? `${DURING[e.during]}, ` : ""}
+                {e.ms != null ? `${(e.ms / 1000).toFixed(1)} s, ` : ""}
+                {e.ago_s} s ago
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

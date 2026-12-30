@@ -38,6 +38,7 @@ class FakeEngine:
         self.injected: list[str] = []
         self.closed: list[str] = []
         self.call_on_speech: list[dict] = []  # popped one per answered utterance
+        self.script = None  # one call a unit: what it heard in, what it says, thinks and calls out
         self.bad_call = False
         self.stubborn = 0  # units it keeps talking after being interrupted
         self.kill_at = -1  # drop the socket at this unit
@@ -110,6 +111,11 @@ class FakeEngine:
             calls: dict[str, bool] = {}
             pending: list[str] = []
             kv = 300
+            policy = (p.get("config") or {}).get("unit_policy") or {}
+            budget = [int((policy.get(f"non_spoken_budgets_while_{k}") or [d])[0]) for k, d in (("listening", 45), ("speaking", 25))]
+            track: list[dict] = []  # thoughts and calls still being written, a few tokens a second
+            news: list[dict] = []  # tool events for the next unit
+            messages: list[str] = []  # private messages and results the script has not seen yet
             async for m in ws:
                 if m.type != WSMsgType.TEXT:
                     break
@@ -120,12 +126,15 @@ class FakeEngine:
                 if kind in ("input.tool_result", "input.standalone_event") and fc:
                     if kind == "input.standalone_event":
                         self.injected.append(ev["content"])
+                        messages.append(ev["content"])
                         pending.append("event")
                         continue
                     if calls.get(ev.get("tool_call_id"), True):
                         return await fail("tool_result_error")
                     calls[ev["tool_call_id"]] = True
                     self.results.append(ev)
+                    messages.append(ev["content"])
+                    news.append({"type": "tool_result", "tool_call_id": ev["tool_call_id"]})
                     pending.append("result")
                     continue
                 if kind != "input.append":
@@ -154,8 +163,17 @@ class FakeEngine:
                 await asyncio.sleep(self.unit_s)
                 kv += 95
 
-                call = None
-                if left and loud:
+                todo: list[dict] = []
+                text = None
+                if self.script:
+                    act = self.script({"unit": unit, "loud": loud, "messages": messages[:], "writing": len(track)}) or {}
+                    messages.clear()
+                    pending.clear()
+                    todo = [{"think": act["think"]}] if act.get("think") else []
+                    todo += [{"call": c} for c in act.get("calls") or []]
+                    text = act.get("say") or ""
+                    left = (1 if act.get("end") else 2) if text else 0
+                elif left and loud:
                     if stubborn > 0:
                         stubborn -= 1
                     else:
@@ -167,7 +185,7 @@ class FakeEngine:
                     heard = True
                 elif heard or pending:
                     if heard and self.call_on_speech:
-                        call = self.call_on_speech.pop(0)
+                        todo = [{"think": "I should look that up."}, {"call": self.call_on_speech.pop(0)}]
                     heard = False
                     pending.clear()
                     left = self.turn_units
@@ -176,7 +194,7 @@ class FakeEngine:
                 ending = left == 1 or left == -1
                 if left == -1:
                     left = 0
-                text = "word " if speaking else ""
+                text = ("word " if speaking else "") if text is None else text
                 ref = {"unit_index": unit, "input_id": body["input_id"]}
                 if speaking:
                     pcm = (0.2 * np.sin(np.arange(24000) * 2 * np.pi * 220 / 24000)).astype("<f4").tobytes()
@@ -194,25 +212,48 @@ class FakeEngine:
                     tasks.add(t)
                     t.add_done_callback(tasks.discard)
                 if fc:
-                    await send({"type": "response.unit.started", **ref, "tool_events": [], "standalone_events": []})
+                    await send({"type": "response.unit.started", **ref, "tool_events": news[:], "standalone_events": []})
+                    news.clear()
                     if text:
                         await send({"type": "response.spoken.delta", "unit_index": unit, "steps": [{"kind": "text", "text": text}]})
                     reason = "turn_eos" if ending else "slot_eos" if speaking else "listen"
                     await send({"type": "response.spoken.end", "unit_index": unit, "reason": reason})
-                    if call is not None:
-                        cid = f"fc_call_{len(calls):06d}"
-                        await send({"type": "response.think.begin", "unit_index": unit})
-                        await send({"type": "response.think.end", "unit_index": unit, "full_text": "I should look that up."})
-                        await send({"type": "response.tool_call.begin", "tool_call_id": cid, "unit_index": unit})
-                        done_ev = {"type": "response.tool_call.done", "tool_call_id": cid, "unit_index": unit, "full_text": "<tool>"}
-                        if self.bad_call:
-                            calls[cid] = True  # already answered by the engine with its own error
-                            done_ev["error"] = "unparseable"
+                    for item in todo:
+                        if "call" in item:
+                            c = item["call"]
+                            fields = "".join(f'<param name="{k}">{v}</param>' for k, v in (c.get("arguments") or {}).items())
+                            item.update(kind="tool_call", text=f'<function name="{c["name"]}">{fields}</function>')
+                            item["id"] = {"tool_call_id": f"fc_call_{len(calls):06d}"}
+                            calls[item["id"]["tool_call_id"]] = True  # not answerable before it is written
                         else:
-                            calls[cid] = False
-                            done_ev["call"] = call
+                            item.update(kind="think", text=item["think"], id={})
+                        item["at"] = 0
+                        track.append(item)
+                    room = budget[int(speaking)] * 4  # about four letters a token
+                    while track and room > 0:
+                        item = track[0]
+                        head = {"unit_index": unit, **item["id"]}
+                        if item["at"] == 0:
+                            await send({"type": f"response.{item['kind']}.begin", **head})
+                        piece = item["text"][item["at"] : item["at"] + room]
+                        item["at"] += len(piece)
+                        room -= len(piece)
+                        await send({"type": f"response.{item['kind']}.delta", "steps": [{"kind": "text", "text": piece}], **head})
+                        if item["at"] < len(item["text"]):
+                            break
+                        track.pop(0)
+                        if item["kind"] == "think":
+                            await send({"type": "response.think.end", "full_text": item["text"], **head})
+                            continue
+                        done_ev = {"type": "response.tool_call.done", "full_text": item["text"], **head}
+                        if self.bad_call:
+                            done_ev["error"] = "unparseable"  # already answered by the engine with its own error
+                        else:
+                            calls[head["tool_call_id"]] = False
+                            done_ev["call"] = item["call"]
+                        news.append({"type": "tool_started", "tool_call_id": head["tool_call_id"]})
                         await send(done_ev)
-                    await send({"type": "response.non_spoken.end", "unit_index": unit, "reason": "no_action"})
+                    await send({"type": "response.non_spoken.end", "unit_index": unit, "reason": "budget_reached" if track else "no_action"})
                     await send({"type": "response.unit.committed", "unit_index": unit, "resume": {}})
                     await send({"type": "response.unit.metrics", **ref, "kv_cache_length": kv, "vision_slices": len(frames)})
                 else:
@@ -252,7 +293,7 @@ def main() -> None:
 
     async def run() -> None:
         engine = FakeEngine(unit_s=0.25, audio_lag_s=0.2, turn_units=8)
-        engine.call_on_speech = [{"name": "get_next_topic", "arguments": {}}] * 99
+        engine.call_on_speech = [{"name": "get_time", "arguments": {"city": "Nairobi"}}] * 99
         await serve(engine, args.port)
         await asyncio.Event().wait()
 

@@ -17,6 +17,10 @@ Engine facts this client relies on (llama.cpp-omni 0f7114f0):
   * plain mode ends every speaking unit with response.done, so that event is
     not the end of a turn; a later "listen" is
   * answering an unknown or already answered tool call closes the session
+  * a call that is still being written goes on in the next second; the engine tells
+    the model by itself that a finished call has started
+  * instructions are fixed at the start; later ones go in as private messages and
+    stay in memory for good, so they are sent sparingly (``steer``)
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ import base64
 import json
 import logging
 import os
+import re
 import time
 import urllib.request
 from collections import deque
@@ -36,8 +41,10 @@ import numpy as np
 import websockets
 
 from audio import MODEL_RATE, pcm_rms
+from duplex_style import STYLES, framing
 from frame_stack import FrameStacker
-from interview_tools import SPECS, InterviewTools
+from interview_tools import SPECS
+from mse_desk import make_tools
 from trace import trace_exc, trace_stream
 
 LOG = logging.getLogger("minicpm55")
@@ -48,20 +55,29 @@ VOICE_RMS = 300
 # Loopback only: never let a machine-wide proxy pick up the socket (websockets 15+ would).
 _WS_KW: dict[str, Any] = {"proxy": None} if int(websockets.__version__.split(".")[0]) >= 15 else {}
 
-# OpenBMB's own English framing for the two-track mode; the model was trained with it.
-TOOLS_PREFIX = (
-    "You are operating in duplex Agent mode. The timeline is organized into units of approximately "
-    "one second. {video}In the user_audio_slot, you receive the user's speech for the current unit. "
-    "When you need to speak, make a speak decision in the ai_spoken_slot and generate the text to be "
-    "spoken during the current unit; otherwise, make a listen decision. You may generate think or "
-    "tool_call content in the ai_non_spoken_slot. If no additional action is needed, make a no_action "
-    "decision. In the input_event_slot, you receive tool results or other independent event "
-    "information.\n"
-)
-VIDEO_SLOT = "In the user_video_slot, you receive one frame of the user's video for the current unit. "
 OPENING = (
     "The patient has just joined and can hear you. Greet them in one short sentence, "
     "then ask one open question about what brings them in."
+)
+GUIDANCE = (
+    "Private guidance for you, not from the patient. It replaces any earlier guidance. Do not reply to it and "
+    "never mention it. Use it for your next question: "
+)
+# Words that would give the machinery away if the patient heard them.
+LEAK = re.compile(
+    r"</?(?:function|param|tool)|\b(?:tool[ _]call|input_event|non_spoken|standalone|request_specialist|"
+    r"check_visibility|ask_item|escalate_safety|recall_visit|get_time|show_message|clear_message|not_assessable|"
+    r"nothing_found|the (?:observer|examiner|formulator))\b",
+    re.I,
+)
+# Words that announce the silent work. The patient must hear none of this.
+FILLER = re.compile(
+    r"\b(?:let(?:'s| me| us) (?:just |quickly )?(?:check|see|look|think|pull|find out|note|write|take a (?:look|note|moment))|"
+    r"(?:one|just a|give me a|wait a) (?:moment|second|sec|minute)|hold on|bear with me|"
+    r"i(?:'ll|'m| will| am)(?: just)?(?: going to| gonna)? (?:check|checking|look(?:ing)? (?:that|it|into)|note|noting|"
+    r"writ(?:e|ing) (?:that|it|this) down|mak(?:e|ing) a note|think(?:ing)? about (?:that|it))|"
+    r"checking (?:that|it|now)|looking (?:that|it) up)\b|(?:^|[.!?,]\s*)(?:h+m+|m+-?h*m+|u+h+|u+m+)\b",
+    re.I,
 )
 DEFAULT_PROMPT = (
     "You are a psychiatrist talking with a patient for the first time, live, in American English. "
@@ -148,8 +164,11 @@ class MiniCPM55Engine:
         detail: str | None = None,
         video: bool | None = None,
         opening: bool | None = None,
-        tools: InterviewTools | None = None,
+        tools: Any = None,
         mode: str = "",
+        think: str = "",
+        style: str = "",
+        budget: tuple[int, int] | None = None,
     ) -> None:
         self.system_prompt = (system_prompt or load_prompt()).strip()
         self.voice_id = voice_id
@@ -160,7 +179,7 @@ class MiniCPM55Engine:
             int(_env("MC55_VIDEO_STACK", "4")) if stack is None else stack,
             _env("MC55_VIDEO_DETAIL", "low") if detail is None else detail,
         )
-        self.tools = tools or InterviewTools()
+        self.tools = tools or make_tools()
         self.tool_specs = getattr(self.tools, "specs", SPECS)
         # client: stop our loudspeaker the moment the VAD hears the patient (fast).
         # model:  leave stopping to the model (slower, but "mm-hm" does not cut it off).
@@ -169,7 +188,14 @@ class MiniCPM55Engine:
         self.camera_wait_s = float(_env("MC55_CAMERA_WAIT_S", "3"))
         self.yield_max_s = float(_env("MC55_YIELD_MAX_S", "6"))
         self.pad_after_s = 0.35
-        self.think_budget = (int(_env("MC55_THINK_LISTENING", "45")), int(_env("MC55_THINK_SPEAKING", "25")))
+        self.think = think or ("off" if _env("MC55_THINK", "on").lower() in ("off", "0", "no", "false") else "on")
+        self.style = (style or _env("MC55_STYLE", "quiet")).lower()
+        if self.style not in STYLES:
+            LOG.warning("MC55_STYLE=%s is not one of %s; using quiet", self.style, ", ".join(STYLES))
+            self.style = "quiet"
+        self.think_budget = budget or (int(_env("MC55_THINK_LISTENING", "45")), int(_env("MC55_THINK_SPEAKING", "25")))
+        self.tool_timeout_s = float(_env("MC55_TOOL_TIMEOUT_S", "20"))
+        self.steer_every_s = float(_env("MC55_STEER_EVERY_S", "8"))
 
         self._ws: Any = None
         self._ready = asyncio.Event()
@@ -224,7 +250,19 @@ class MiniCPM55Engine:
             "turns": 0, "barges": 0, "yield_ms": [], "yield_timeouts": 0, "talk_over": 0, "cut_in": 0,
             "tool_calls": 0, "tool_errors": 0, "tool_ms": [], "tool_while_speaking": 0, "think_chars": 0,
             "padded": 0, "dropped_units": 0, "late_units": 0, "reconnects": 0,
+            "tool_late": 0, "tool_repeats": 0, "leaks": 0, "steers": 0, "fillers": 0, "looks": 0,
+            "calls_while": {"talking": 0, "listening": 0, "silence": 0},
         }  # fmt: skip
+        # tools: calls being written, calls being worked on, and what happened, for the page and the tests
+        self._writing: dict[str, dict[str, Any]] = {}
+        self._working: dict[str, str] = {}
+        self.lane: deque[dict[str, Any]] = deque(maxlen=60)
+        self._owed: dict[str, Any] | None = None  # a result it has not spoken after yet
+        self._steer_next = ""
+        self._steer_last = ""
+        self._t_steer = 0.0
+        # one row per second of the visit: what it saw, heard, said, thought and called in that second
+        self.seconds: dict[int, dict[str, Any]] = {}
         self._picture = {"frames": 0, "distinct": 0, "age_ms": -1, "slices": 0}
 
     # ---- what the rest of the agent reads ----------------------------------------------------
@@ -274,6 +312,8 @@ class MiniCPM55Engine:
             "turns": s["turns"], "barges": s["barges"], "yield_timeouts": s["yield_timeouts"],
             "talk_over": s["talk_over"], "cut_in": s["cut_in"], "tool_calls": s["tool_calls"],
             "tool_errors": s["tool_errors"], "tool_while_speaking": s["tool_while_speaking"],
+            "leaks": s["leaks"], "fillers": s["fillers"], "calls_while": s["calls_while"], "lane": self._lane_view(now), "screen": getattr(self.tools, "screen", ""),
+            "both": self.duplex_summary(),
             "padded": s["padded"], "dropped_units": s["dropped_units"], "reconnects": s["reconnects"],
             "ttfa_ms": self._last_turn.get("ttfa_ms", -1),
             "ttfa_anchor": "user-stop",
@@ -282,6 +322,47 @@ class MiniCPM55Engine:
             "gap_ms": self._last_turn.get("gap_ms", -1),
             "turn_audio_ms": self._last_turn.get("audio_ms", 0.0),
         }  # fmt: skip
+
+    def _lane_view(self, now: float) -> list[dict[str, Any]]:
+        keep = ("what", "name", "text", "ms", "during")
+        return [{k: e[k] for k in keep if k in e} | {"ago_s": round(now - e["t"])} for e in list(self.lane)[-8:]]
+
+    def _while(self) -> str:
+        """What else was going on: it was talking, it was listening to the patient, or nobody spoke."""
+        if self.generating:
+            return "talking"
+        return "listening" if time.monotonic() - self._t_last_voice < 1.0 and self._t_last_voice else "silence"
+
+    def _show(self, what: str, **fields: Any) -> None:
+        self.lane.append({"t": time.monotonic(), "what": what, "during": self._while(), **fields})
+
+    def second(self, unit: int) -> dict[str, Any]:
+        row = self.seconds.get(unit)
+        if row is None:
+            row = self.seconds[unit] = {
+                "unit": unit, "patient": 0, "frames": 0, "spoke_ms": 0, "said": "", "think": 0, "call": 0,
+                "calls": [], "results": [], "cost_ms": -1,
+            }  # fmt: skip
+            for old in [k for k in self.seconds if k < unit - 1800]:
+                del self.seconds[old]
+        return row
+
+    def duplex_summary(self) -> dict[str, int]:
+        """Seconds in which it was talking, and what else it did in those same seconds."""
+        talk = [r for r in self.seconds.values() if r["spoke_ms"] >= 200]
+        hear = [r for r in self.seconds.values() if r["patient"] and r["spoke_ms"] < 200]
+        return {
+            "seconds": len(self.seconds),
+            "talking": len(talk),
+            "and_seeing": sum(r["frames"] > 0 for r in talk),
+            "and_hearing_them": sum(r["patient"] > 0 for r in talk),
+            "and_thinking": sum(r["think"] > 0 for r in talk),
+            "and_calling": sum(r["call"] > 0 or bool(r["calls"]) for r in talk),
+            "and_getting_results": sum(bool(r["results"]) for r in talk),
+            "listening": len(hear),
+            "listening_thinking": sum(r["think"] > 0 for r in hear),
+            "listening_calling": sum(r["call"] > 0 or bool(r["calls"]) for r in hear),
+        }
 
     def _note(self, event: str, **fields: Any) -> None:
         self.events.append({"t": time.monotonic(), "event": event, **fields})
@@ -335,7 +416,10 @@ class MiniCPM55Engine:
                 "speak_threshold": float(_env("MC55_SPEAK_THRESHOLD", "0.5")),
             }
             return {"type": "session.init", "payload": payload}
-        prefix = TOOLS_PREFIX.format(video=VIDEO_SLOT if self._camera_session else "")
+        rules = getattr(self.tools, "rules", None)
+        if callable(rules):
+            text += "\n\n" + rules()
+        prefix = framing(self.style, self.think, self._camera_session)
         payload.update(
             fc_duplex=True,
             generate_audio=True,
@@ -373,6 +457,8 @@ class MiniCPM55Engine:
         self._note(
             "session_open", mode=self.mode, camera=self._camera_session, stack=self.frames.stack,
             detail=self.frames.detail, voice_id=self.voice_id, generation=self._generation,
+            style=self.style, toolset=(os.environ.get("MC55_TOOLSET") or "lean").strip().lower(),
+            think=self.think, barge=self.barge,
         )  # fmt: skip
         if first and self.opening and self.mode == "tools":
             await self.inject(OPENING)
@@ -399,6 +485,10 @@ class MiniCPM55Engine:
         self._generation += 1
         self._unit_n = self._acked = 0
         self._unit_sent.clear()
+        self._writing.clear()
+        self._working.clear()
+        self._owed = None
+        self.seconds.clear()  # the engine counts from zero again
         self._buf.clear()
         self._reset_turn()
         self._drop_le = self._end_unit = -1
@@ -538,6 +628,7 @@ class MiniCPM55Engine:
                 continue
             try:
                 self._housekeeping()
+                await self._flush_steer(time.monotonic())
                 piece = self._next_piece(time.monotonic())
                 if piece is not None:
                     await self.send_unit(piece)
@@ -570,12 +661,15 @@ class MiniCPM55Engine:
         if self._camera_session:
             pic = await asyncio.to_thread(self.frames.compose)
             body["video_frames"] = [base64.b64encode(pic.jpeg).decode("ascii")]
-            body["max_slice_nums"] = self.frames.max_slices
+            body["max_slice_nums"] = pic.slices
             self._picture.update(frames=pic.frames, distinct=pic.distinct, age_ms=pic.age_ms)
         forced = self._force_listen and self.mode == "plain"
         if forced:
             body["force_listen"] = True
         now = time.monotonic()
+        row = self.second(unit)
+        row["patient"] = int(pcm_rms(pcm16) >= VOICE_RMS)
+        row["frames"] = self._picture["distinct"] if self._camera_session else 0
         self._unit_sent[body["input_id"]] = now
         self._unit_n += 1
         self._t_last_unit = now
@@ -593,6 +687,31 @@ class MiniCPM55Engine:
         ok = await self._send({"type": "input.standalone_event", "content": content, "event_id": f"e{time.time_ns()}"})
         self._note("inject", ok=ok, content=content[:160])
         return ok
+
+    async def steer(self, text: str) -> None:
+        """New guidance from outside. The newest wins, and it goes in at most every few seconds.
+
+        msestream rewrites its guidance several times per answer. Each message stays in this
+        model's memory for the rest of the visit, so sending them all would fill it.
+        """
+        self._steer_next = " ".join(text.split())
+
+    async def finding(self, who: str, text: str) -> bool:
+        """Something a colleague noticed without being asked."""
+        self._show("finding", name=who, text=text[:160])
+        return await self.inject(json.dumps({"from": who, "status": "observed", "result": text, "silent": True}))
+
+    async def _flush_steer(self, now: float) -> None:
+        if not self._steer_next or now - self._t_steer < self.steer_every_s:
+            return
+        text, self._steer_next = self._steer_next, ""
+        if text == self._steer_last:
+            return
+        if await self.inject(GUIDANCE + text):
+            self._steer_last, self._t_steer = text, now
+            self.stats["steers"] += 1
+            self._note("steer", text=text[:160])
+            self._show("guidance", text=text[:160])
 
     # ---- down --------------------------------------------------------------------------------
 
@@ -631,8 +750,23 @@ class MiniCPM55Engine:
         elif kind == "response.spoken.end":
             if ev.get("reason") in ("turn_eos", "listen"):
                 self._turn_over(unit, str(ev["reason"]))
+        elif kind == "response.unit.started":
+            if unit >= 0:
+                self.second(unit)["results"] += [
+                    str(e.get("tool_call_id") or "") for e in ev.get("tool_events") or []
+                    if isinstance(e, dict) and e.get("type") == "tool_result"
+                ]  # fmt: skip
+        elif kind == "response.think.delta":
+            if unit >= 0:
+                self.second(unit)["think"] += sum(len(str(s.get("text") or "")) for s in ev.get("steps") or [])
+        elif kind == "response.tool_call.begin":
+            self._writing[str(ev.get("tool_call_id") or "")] = {"t": time.monotonic(), "unit": unit, "talking": int(self.generating)}
+        elif kind == "response.tool_call.delta":
+            if unit >= 0:
+                self.second(unit)["call"] += sum(len(str(s.get("text") or "")) for s in ev.get("steps") or [])
         elif kind == "response.think.end":
             text = str(ev.get("full_text") or "")
+            self._show("thought", text=text[:240])
             self.stats["think_chars"] += len(text)
             self._note("think", chars=len(text), text=text[:400], while_speaking=int(self.generating))
         elif kind == "response.tool_call.done":
@@ -655,6 +789,7 @@ class MiniCPM55Engine:
             del self._unit_sent[old]
         ms = (time.monotonic() - sent) * 1000.0
         self.unit_ms.append(ms)
+        self.second(n)["cost_ms"] = int(ms)
         if ms > 1000:
             self.stats["late_units"] += 1
 
@@ -664,7 +799,12 @@ class MiniCPM55Engine:
         self._begin_turn(unit)
         if self._turn_ttft < 0:
             self._turn_ttft = _ms(self._t_last_voice, time.monotonic())
+        if self._owed and not self._suppress:
+            self._note("tool_answered", name=self._owed["name"], ms=_ms(self._owed["t"], time.monotonic()))
+            self._owed = None
         self._turn_text += text
+        if unit >= 0:
+            self.second(unit)["said"] += text
 
     def _on_audio(self, b64: str, unit: int, rate: int) -> None:
         if not b64:
@@ -675,6 +815,8 @@ class MiniCPM55Engine:
         if not pcm:
             return
         now = time.monotonic()
+        if unit >= 0 and pcm_rms(pcm) >= 100:  # a second of padding is not speech
+            self.second(unit)["spoke_ms"] += int(len(pcm) / 2 / rate * 1000)
         self._begin_turn(unit)
         if not self._turn_first_audio:
             self._turn_first_audio = now
@@ -738,6 +880,15 @@ class MiniCPM55Engine:
         if text:
             self.said.append(text)
             del self.said[:-40]
+            slip = LEAK.search(text)
+            if slip:
+                self.stats["leaks"] += 1
+                self._note("leak", word=slip.group(0), text=text[:300])
+            filler = FILLER.search(text)
+            if filler and self.mode == "tools":
+                self.stats["fillers"] += 1
+                self._note("filler", word=filler.group(0), text=text[:300])
+                self._show("announced", text=text[:160])
         if self._turn_first_audio or text:
             self.stats["turns"] += 1
             wall = _ms(self._turn_first_audio, self._turn_last_audio) + 1000 if self._turn_first_audio else -1
@@ -763,39 +914,88 @@ class MiniCPM55Engine:
 
     def _on_tool_call(self, ev: dict[str, Any], generation: int) -> None:
         call_id = str(ev.get("tool_call_id") or "")
+        now = time.monotonic()
+        unit = int(ev.get("unit_index", -1))
+        began = self._writing.pop(call_id, None) or {"t": now, "unit": unit, "talking": int(self.generating)}
+        wrote = {"write_ms": _ms(began["t"], now), "write_units": max(1, unit - began["unit"] + 1), "chars": len(str(ev.get("full_text") or ""))}
         self.stats["tool_calls"] += 1
+        speaking = int(self.generating)
         if ev.get("error") or not isinstance(ev.get("call"), dict):
             # The engine has already told the model its call was malformed. Answering again would end the session.
             self.stats["tool_errors"] += 1
-            self._note("tool_error", call_id=call_id, error=str(ev.get("error"))[:200], raw=str(ev.get("full_text"))[:300])
+            self._note("tool_error", call_id=call_id, error=str(ev.get("error"))[:200], raw=str(ev.get("full_text"))[:300], **wrote)
+            self._show("bad call", text=str(ev.get("error"))[:160])
             return
         call = ev["call"]
         name = str(call.get("name") or "")
-        speaking = self.generating
-        self.stats["tool_while_speaking"] += int(speaking)
-        self._note("tool_call", call_id=call_id, name=name, args=json.dumps(call.get("arguments"))[:300], while_speaking=int(speaking))
-        task = asyncio.create_task(self._run_tool(call_id, name, call.get("arguments"), generation))
+        args = call.get("arguments")
+        self.stats["tool_while_speaking"] += speaking
+        self.stats["calls_while"][self._while()] += 1
+        if unit >= 0:
+            self.second(unit)["calls"].append(name)
+        self._note("tool_call", call_id=call_id, name=name, args=json.dumps(args, ensure_ascii=False)[:300], while_speaking=speaking, during=self._while(), **wrote)
+        self._show("call", name=name, text=json.dumps(args, ensure_ascii=False)[:160], ms=wrote["write_ms"])
+        key = name + json.dumps(args, sort_keys=True, default=str)
+        if key in self._working.values():
+            # Asked twice while the first is still being worked on. Every call must be answered exactly once.
+            self.stats["tool_repeats"] += 1
+            job = self._answer(call_id, name, '{"status": "already_running", "result": "You asked this a moment ago. Its answer is on the way."}', generation)
+        else:
+            self._working[call_id] = key
+            job = self._run_tool(call_id, name, args, generation)
+        task = asyncio.create_task(job)
         self._tool_tasks.add(task)
         task.add_done_callback(self._tool_tasks.discard)
+
+    async def _answer(self, call_id: str, name: str, result: str, generation: int) -> bool:
+        if generation != self._generation:
+            return False  # belongs to a session that is gone
+        ok = await self._send({"type": "input.tool_result", "tool_call_id": call_id, "content": result[:1200]})
+        self._show("result", name=name, text=result[:160])
+        return ok
 
     async def _run_tool(self, call_id: str, name: str, args: Any, generation: int) -> None:
         t0 = time.monotonic()
         audio0 = self._turn_audio_ms
+        late = False
+        if name == "look_closer" and isinstance(args, dict):  # its own eyes: the next pictures are larger
+            part = str(args.get("part") or "all")
+            self.frames.focus(part)
+            self.stats["looks"] += 1
+            self._note("look", part=part, seconds=4.0)
+        work = asyncio.ensure_future(self.tools.run(name, args))
         try:
-            result = await self.tools.run(name, args)
+            done, _ = await asyncio.wait({work}, timeout=self.tool_timeout_s)
+            if done:
+                result = work.result()
+            else:
+                late = True
+                self.stats["tool_late"] += 1
+                result = '{"status": "late", "result": "No answer came in time. You do not know this."}'
         except asyncio.CancelledError:
+            work.cancel()
             raise
         except Exception as exc:
-            result = json.dumps({"error": f"{type(exc).__name__}: {exc}"[:200]})
-        if generation != self._generation:
-            return  # belongs to a session that is gone
-        ok = await self._send({"type": "input.tool_result", "tool_call_id": call_id, "content": result})
+            result = json.dumps({"status": "failed", "result": f"It did not work ({type(exc).__name__}). You do not know this."})
+        self._working.pop(call_id, None)
+        ok = await self._answer(call_id, name, result, generation)
         took = _ms(t0, time.monotonic())
         self.stats["tool_ms"].append(took)
+        self._owed = {"name": name, "t": time.monotonic()}
         self._note(
-            "tool_result", call_id=call_id, name=name, ok=ok, ms=took, result=result[:300],
+            "tool_result", call_id=call_id, name=name, ok=ok, ms=took, result=result[:300], late=int(late),
             spoke_meanwhile_ms=int(max(0.0, self._turn_audio_ms - audio0)),
         )  # fmt: skip
+        if late:
+            try:  # the call is closed, so an answer that still comes goes in as a message of its own
+                result = await asyncio.wait_for(work, 60)
+            except asyncio.CancelledError:
+                work.cancel()
+                raise
+            except Exception:
+                return
+            if generation == self._generation:
+                await self.inject(f"A late answer to your earlier {name}: {result[:1000]} Use it only if it still fits.")
 
     # ---- playback ----------------------------------------------------------------------------
 

@@ -12,6 +12,9 @@ black joints (``concat_images`` in minicpmo-utils).
 Cells are cropped to 4:3. That is not cosmetic: with a 16:9 picture the engine
 cuts a 2 x 2 grid into three tall strips. At 4:3 its cuts land on the joints, so
 at "high" detail every frame gets a full 64 vision tokens of its own.
+
+``focus`` is the model looking closer: for a few seconds it gets one frame, or one part
+of it, large and in full detail instead of the grid. Needed for anything written.
 """
 
 from __future__ import annotations
@@ -34,6 +37,15 @@ _PLAN = {
     (9, "low"): (224, 168, 1),
     (9, "high"): (512, 384, 9),
 }
+# Parts of the view that can be enlarged: left, top, right, bottom as shares of the picture.
+PARTS = {
+    "all": (0.0, 0.0, 1.0, 1.0),
+    "middle": (0.25, 0.25, 0.75, 0.75),
+    "left": (0.0, 0.2, 0.6, 0.8),
+    "right": (0.4, 0.2, 1.0, 0.8),
+    "top": (0.2, 0.0, 0.8, 0.6),
+    "bottom": (0.2, 0.4, 0.8, 1.0),
+}
 
 
 @dataclass(frozen=True)
@@ -42,6 +54,7 @@ class Picture:
     frames: int  # frames placed in the grid
     distinct: int  # how many of them were different camera frames
     age_ms: int  # age of the newest one; -1 for a blank picture
+    slices: int = 1  # how many detailed parts the engine may cut it into
 
 
 def crop_4_3(img: Image.Image) -> Image.Image:
@@ -94,6 +107,13 @@ class FrameStacker:
         self._frames: deque[tuple[float, bytes, tuple[int, int], str]] = deque()
         self._blank: bytes | None = None
         self.offered = 0
+        self._part = "all"
+        self._focus_until = 0.0
+
+    def focus(self, part: str, seconds: float = 4.0, now: float | None = None) -> None:
+        """Enlarge one part of the view for the next few pictures."""
+        self._part = part if part in PARTS else "all"
+        self._focus_until = (time.monotonic() if now is None else now) + seconds
 
     def offer(self, raw: bytes, size: tuple[int, int], fmt: str = "RGB", now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
@@ -125,7 +145,16 @@ class FrameStacker:
         if not self.fresh(now):
             if self._blank is None:
                 self._blank = to_jpeg(Image.new("RGB", self.cell, (127, 127, 127)))
-            return Picture(self._blank, 1, 0, -1)
+            return Picture(self._blank, 1, 0, -1, self.max_slices)
+        if now < self._focus_until:
+            t, raw, size, fmt = self._frames[-1]
+            img = _decode(raw, size, fmt)
+            if self._part != "all":
+                x0, y0, x1, y1 = PARTS[self._part]
+                w, h = img.size
+                img = img.crop((int(x0 * w), int(y0 * h), int(x1 * w), int(y1 * h)))
+            cw, ch, slices = _PLAN[(1, "high")]
+            return Picture(to_jpeg(crop_4_3(img).resize((cw, ch), Image.LANCZOS), 92), 1, 1, int((now - t) * 1000), slices)
         chosen = self.pick(now)
         cache: dict[float, Image.Image] = {}
         images = []
@@ -134,7 +163,7 @@ class FrameStacker:
                 cache[t] = _decode(raw, size, fmt)
             images.append(cache[t])
         picture = to_jpeg(grid(images, self.cell))
-        return Picture(picture, self.stack, len(cache), int((now - chosen[-1][0]) * 1000))
+        return Picture(picture, self.stack, len(cache), int((now - chosen[-1][0]) * 1000), self.max_slices)
 
     def prompt_line(self) -> str:
         if self.stack == 1:

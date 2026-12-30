@@ -2,6 +2,12 @@
 
     python mc55_bench.py quick                     replies, pauses, barge-in, "mm-hm", tools, and the rest of
                                                    what full duplex promises (see DUPLEX below)
+    python mc55_bench.py silent senses mind desk   the 49 cases: silent work, its own eyes and ears, reasoning,
+                                                   and moments from msestream visits (docs/MINICPM55_CASES.md)
+    python mc55_bench.py silent:scribe,behind      only those
+    python mc55_bench.py silent_full               any set with msestream's own tools, word for word
+    python mc55_bench.py styles                    three wordings of the instructions on seven cases; names the best
+    python mc55_bench.py speed                     how fast calls are written, and what thinking costs
     python mc55_bench.py vision                    does it see more than one moment per second?
     python mc55_bench.py memory --minutes 15       facts from minute 0, asked at the end
     python mc55_bench.py voices                    a listening sample of every prepared voice
@@ -37,15 +43,25 @@ import numpy as np
 import websockets
 from PIL import Image, ImageDraw
 
+import barge_in
 import minicpm55
 from interview_tools import InterviewTools
-from minicpm55 import MiniCPM55Engine, engine_configure, engine_health
+from duplex_style import STYLES
+from mc55_scenes import Person
+from mse_cases import ALL, SETS, Case, similar
+from mse_desk import ALWAYS_FINE, ANSWERS, LATE, MseDesk
+from minicpm55 import FILLER, LEAK, MiniCPM55Engine, engine_configure, engine_health
+from trace import STREAM_LANE, trace
+
+
+def _bench_trace(event: str, **fields: Any) -> None:
+    """Case verdicts for Loki. Bench silences STREAM_TRACE so 1 Hz unit lines do not bury the report."""
+    trace("speech", event, lane=STREAM_LANE, **fields)
 
 TICK = 0.02
 MIC = 320  # samples of 16 kHz per tick
 SPK = 480  # samples of 24 kHz per tick
 LOUD = 200
-INTERRUPT_AFTER_S = 0.5  # what the live VAD requires while the interviewer is talking
 
 TALK = ("reply", "pause", "barge", "backchannel")
 # change      the patient changes the request while a tool is still running
@@ -55,6 +71,13 @@ TALK = ("reply", "pause", "barge", "backchannel")
 # initiative  it speaks up on its own: when something appears on camera, and after a long silence
 DUPLEX = ("tools", "change", "notes", "steer", "aside", "initiative")
 QUICK = TALK + DUPLEX
+# silent senses mind desk    the 49 cases in mse_cases.py; "silent:scribe,behind" runs just those
+#                           "_full" on any of them = msestream's own tool list, word for word (SophonV2 always gets it)
+# speed       how long calls take to write, and how much thinking a second the card can carry
+# styles      seven of the cases under three wordings of the instructions; names the best one
+DESK = (*SETS, "speed", "styles")
+STYLE_CASES = ("scribe", "behind", "chain", "sums", "whisper", "clock", "plain_1")
+BREAK_S = 0.8  # a longer gap inside its speech is heard as a break
 EXTRA = ("vision", "memory", "voices")
 VISION = ((1, "low"), (4, "low"), (4, "high"), (9, "low"), (9, "high"))
 CAMERA_PROMPT = (
@@ -72,12 +95,6 @@ NOTES_PROMPT = (
     "\n\nKeep notes. Each time the patient tells you something about their life or health, save it with "
     "save_note right away. Do it silently: never say that you are writing or saving anything."
 )
-GUIDANCE = (
-    "Private guidance for you, not from the patient. In your next reply, ask about their appetite. "
-    "Do not reply to this message, and never mention it."
-)
-
-
 def assets() -> Path:
     here = Path(__file__).resolve().parent
     for p in (here / "assets" / "mc55", here.parent / "assets" / "mc55"):
@@ -167,7 +184,7 @@ class SophonEngine:
                     self._t_barge = time.monotonic()
             elif kind == "response.function_call_arguments.done":
                 self.stats["tool_calls"] += 1
-                self._note("tool_call", name=ev.get("name"), args=ev.get("arguments"))
+                self._note("tool_call", name=ev.get("name"), args=ev.get("arguments"), while_speaking=int(self._open))
                 job = asyncio.create_task(self._tool(ev))
                 self._jobs.add(job)
                 job.add_done_callback(self._jobs.discard)
@@ -176,11 +193,34 @@ class SophonEngine:
 
     async def _tool(self, ev: dict[str, Any]) -> None:
         t0 = time.monotonic()
-        out = await self.tools.run(str(ev.get("name")), ev.get("arguments"))
-        item = {"type": "function_call_output", "call_id": ev.get("call_id"), "output": out}
-        await self._ws.send(json.dumps({"type": "conversation.item.create", "item": item}))
+        name, call_id = str(ev.get("name")), ev.get("call_id")
+
+        async def give(kind: str, output: str, **more: Any) -> None:
+            item = {"type": kind, "call_id": call_id, "output": output, **more}
+            await self._ws.send(json.dumps({"type": "conversation.item.create", "item": item}))
+
+        if not isinstance(self.tools, MseDesk):
+            out = await self.tools.run(name, ev.get("arguments"))
+            await give("function_call_output", out)
+        elif name in LATE:  # msestream: a receipt now, the finding when it is there
+            await give("function_call_output", json.dumps({"ok": True, "posted": "observer", "exec_id": call_id, "status": "pending"}))
+            out = (await self.tools.answer(name, ev.get("arguments"))).text
+            await give("mse.finding", out, exec_id=call_id)
+        else:
+            a = await self.tools.answer(name, ev.get("arguments"))
+            out = {
+                "ok": json.dumps({"ok": True, "hits": [{"text": a.text}]}) if name == "recall_visit_moments" else a.text,
+                "nothing_found": json.dumps({"ok": True, "hits": [], "note": a.text}),
+                "shown": "shown", "cleared": "cleared", "done": json.dumps({"ok": True, "status": "posted", "spoken": 0}),
+            }.get(a.status) or json.dumps({"ok": False, "status": a.status, "error": a.text})  # fmt: skip
+            await give("function_call_output", out)
         self.stats["tool_ms"].append(int((time.monotonic() - t0) * 1000))
-        self._note("tool_result", name=ev.get("name"), result=out)
+        self._note("tool_result", name=name, result=out)
+
+    async def finding(self, who: str, text: str) -> bool:
+        item = {"type": "mse.finding", "call_id": "", "exec_id": f"watch-{time.time_ns()}", "output": f"{who}: {text}"}
+        await self._ws.send(json.dumps({"type": "conversation.item.create", "item": item}))
+        return True
 
     async def push_audio(self, pcm16: bytes, rate: int, is_speech: bool = True) -> None:
         body: dict[str, Any] = {"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm16).decode()}
@@ -230,13 +270,17 @@ class Rig:
         self.paused = False
         self._stop = False
         self._task: asyncio.Task | None = None
-        self._voiced_s = 0.0
+        self.vad: Any = None  # the live agent's own detector decides when to silence the interviewer
 
     async def __aenter__(self) -> "Rig":
-        w, h = 640, 480
         if getattr(self.engine, "want_video", False):
-            self.engine.offer_frame(self.scene(time.monotonic()).tobytes(), (w, h), "RGB")
+            img = self.scene(time.monotonic())
+            self.engine.offer_frame(img.tobytes(), img.size, "RGB")
         await self.engine.start()
+        if self.engine.client_barge_in:
+            self.vad = barge_in.make_vad(stop_secs=float(os.environ.get("MINICPM_VAD_STOP_SECS") or 1.2))
+            if hasattr(self.vad, "start"):
+                await self.vad.start()
         self._task = asyncio.create_task(self._run())
         return self
 
@@ -244,6 +288,8 @@ class Rig:
         self._stop = True
         if self._task:
             await self._task
+        if hasattr(self.vad, "close"):
+            await self.vad.close()
         await self.engine.close()
 
     async def _run(self) -> None:
@@ -261,10 +307,10 @@ class Rig:
                 continue
             piece = self.mic.popleft() if self.mic else np.zeros(MIC, dtype="<i2")
             voiced = rms(piece) >= LOUD
-            self._voiced_s = self._voiced_s + TICK if voiced else 0.0
             if now - t_cam >= 1 / 15 and getattr(self.engine, "want_video", False):
                 t_cam = now
-                self.engine.offer_frame(self.scene(now).tobytes(), (640, 480), "RGB")
+                img = self.scene(now)
+                self.engine.offer_frame(img.tobytes(), img.size, "RGB")
             await self.engine.push_audio(piece.tobytes(), 16000, is_speech=voiced)
             if getattr(self.engine, "flush", False):
                 self.engine.flush = False
@@ -272,9 +318,11 @@ class Rig:
             for pcm, _rate in await self.engine.pull_audio():
                 self.play = np.concatenate([self.play, np.frombuffer(pcm, dtype="<i2")])
             busy = len(self.play) > 0 or self.engine.generating
-            if self._voiced_s >= INTERRUPT_AFTER_S and busy and self.engine.client_barge_in:
-                await self.engine.interrupt()
-                self.play = self.play[:0]
+            if self.vad is not None:
+                self.vad.bot_playing = busy
+                if self.vad.feed(piece.tobytes()) == "start" and busy:
+                    await self.engine.interrupt()
+                    self.play = self.play[:0]
             out, self.play = self.play[:SPK], self.play[SPK:]
             out = np.pad(out, (0, SPK - len(out)))
             self.left.append(piece)
@@ -299,6 +347,20 @@ class Rig:
     def spoke_between(self, a: float, b: float) -> float:
         """Seconds of interviewer speech heard in this window."""
         return round(sum(TICK for t, _, it in self.loud if it and a <= t <= b), 2)
+
+    def during(self, at: float) -> str:
+        """What was going on at that moment: it was talking, the patient was talking, or nobody."""
+        near = [(me, it) for t, me, it in self.loud if abs(t - at) <= 0.3]
+        return "talking" if any(it for _, it in near) else "listening" if any(me for me, _ in near) else "silence"
+
+    def break_at(self, at: float) -> float | None:
+        """The longest gap in its speech around this moment, or None if it was not in the middle of speaking."""
+        loud = [t for t, _, it in self.loud if it and at - 1.0 <= t <= at + 3.0]
+        if not loud or loud[0] > at or loud[-1] < at:
+            return None
+        ends = [e["t"] for e in self.engine.events if e["event"] == "turn"]
+        gaps = [b - a for a, b in zip(loud, loud[1:], strict=False) if not any(a - 0.5 <= t <= b for t in ends)]
+        return round(max(gaps, default=0.0), 2)
 
     async def until_speaks(self, after: float, timeout: float) -> float | None:
         end = time.monotonic() + timeout
@@ -414,12 +476,16 @@ class Bench:
         self.repeat = repeat
         self.minutes = minutes
         self.rows: list[Row] = []
+        self.timelines: dict[str, list[dict[str, Any]]] = {}
         self.label = target
+        self.style = ""  # empty = the one in MC55_STYLE
         self.prompt = minicpm55.load_prompt()
 
     def engine(self, **kw: Any) -> Any:
         kw.setdefault("opening", False)
         kw.setdefault("system_prompt", self.prompt)
+        kw.setdefault("tools", InterviewTools())
+        kw.setdefault("style", self.style)
         return SophonEngine(**kw) if self.target == "sophon" else MiniCPM55Engine(**kw)
 
     def add(self, test: str, ok: bool | None, value: str, detail: str = "") -> None:
@@ -614,7 +680,7 @@ class Bench:
                 await rig.until_speaks(end, 12)
                 await rig.until_quiet()
                 t0 = time.monotonic()
-                await rig.engine.inject(GUIDANCE)
+                await self._steer(rig, "In your next reply, ask about their appetite.")
                 await asyncio.sleep(4.0)
                 quiet += rig.spoke_between(t0, time.monotonic()) < 0.3
                 _, end = await rig.say("reply_work")
@@ -670,6 +736,292 @@ class Bench:
             what = "still waiting after 25 s" if t is None else f"spoke again after {t - t0:.0f} s"
             self.add("a long silence", None, what, rig.text_since(t0))
             self.wav(rig, "silence")
+
+    # ---- msestream's own moments ----------------------------------------------------------------
+
+    async def styles(self) -> None:
+        """Which wording makes it work best in silence? The same cases under each of them."""
+        if self.target == "sophon":
+            self.add("styles", None, "5.5 only")
+            return
+        if self._no_tools("styles"):
+            return
+        found: list[tuple[tuple[float, ...], str]] = []
+        for style in STYLES:
+            self.style = style
+            t = await self._cases(ALL, "lean", ",".join(STYLE_CASES), f"{style}: ", set_name="styles")
+            wait = statistics.median(t["wait"]) if t["wait"] else 99.0
+            found.append(((t["passed"], -t["announced"], t["made"], -wait), style))
+            self.add(
+                f"style {style}", None, f"{t['passed']} of {t['runs']} passed, {t['made']} of {t['wanted']} calls, {t['announced']} announced, "
+                f"answers after {wait:.1f} s",
+            )  # fmt: skip
+        self.style = ""
+        self.add("best style", None, f"MC55_STYLE={max(found)[1]}", "put it in minicpm55.env, then scripts/mc55.sh refresh")
+
+    async def _cases(self, cases: tuple[Case, ...], menu: str, only: str, prefix: str = "", set_name: str = "") -> dict[str, Any]:
+        t: dict[str, Any] = {
+            "wanted": 0, "made": 0, "needless": 0, "leaks": 0, "announced": 0, "passed": 0, "runs": 0,
+            "wait": [], "wait_busy": [], "breaks": [], "during": {"talking": 0, "listening": 0, "silence": 0}, "both": {},
+        }  # fmt: skip
+        if self._no_tools("msestream moments"):
+            return t
+        names = [n for n in only.split(",") if n]
+        wrong = set(names) - {c.id for c in cases}
+        if wrong:
+            raise ValueError(f"no such case here: {', '.join(sorted(wrong))}. There are: {', '.join(c.id for c in cases)}")
+        set_label = set_name or prefix.rstrip(": ") or "cases"
+        style = self.style or (os.environ.get("MC55_STYLE") or "quiet")
+        for case in cases:
+            if names and case.id not in names:
+                continue
+            _bench_trace("mc55.case_start", case=case.id, set=set_label, style=style, what=case.what)
+            runs = [await self._case(case, menu, f"{i + 1}") for i in range(self.repeat)]
+            for r in runs:
+                for k in ("wanted", "made", "needless", "leaks", "announced"):
+                    t[k] += r[k]
+                t["breaks"] += r["breaks"]
+                if r["wait_s"] is not None and not case.quiet and not r["asked"]:
+                    t["wait_busy" if r["busy"] else "wait"].append(r["wait_s"])
+                for where in r["during"]:
+                    t["during"][where] += 1
+                for k, v in r["both"].items():
+                    t["both"][k] = t["both"].get(k, 0) + v
+            fair = [r for r in runs if r["ok"] is not None]
+            good = sum(r["ok"] for r in fair)
+            t["passed"] += good
+            t["runs"] += len(fair)
+            value = f"{good} of {len(fair)}" if fair else "could not be tested"
+            for key, words in (("delay_ms", "call {:.1f} s after"), ("write_ms", "written in {:.1f} s"), ("meanwhile_s", "talked {:.1f} s while it worked")):
+                got = [r[key] for r in runs if r[key] is not None]
+                if got:
+                    mid = statistics.median(got)
+                    value += ", " + words.format(mid / 1000 if key.endswith("_ms") else mid)
+            shown = next((r for r in fair if not r["ok"]), runs[-1])
+            reason = f"{shown['why']} {shown['said']}".strip()
+            ok = good == len(fair) if fair else None
+            self.add(f"{prefix}{case.id}: {case.what}", ok, value, reason)
+            if ok is True:
+                _bench_trace("mc55.case_pass", case=case.id, set=set_label, passed=good, total=len(fair), reason=reason)
+            elif ok is False:
+                _bench_trace("mc55.case_fail", case=case.id, set=set_label, passed=good, total=len(fair), reason=reason)
+        if prefix:
+            _bench_trace("mc55.test_done", set=set_label, passed=t["passed"], total=t["runs"], style=style)
+            return t
+        if t["wanted"]:
+            self.add("wanted calls made", None, f"{t['made']} of {t['wanted']}")
+        self.add("silent work announced aloud", t["announced"] == 0, str(t["announced"]))
+        self.add("calls nobody needed", t["needless"] == 0, str(t["needless"]))
+        self.add("machinery said aloud", t["leaks"] == 0, str(t["leaks"]))
+        d = t["during"]
+        self.add("calls were made", None, f"{d['talking']} while it talked, {d['listening']} while the patient talked, {d['silence']} in silence")
+        if t["breaks"]:
+            self.add("its speech around a call", None, f"longest gap {max(t['breaks']):.1f} s, usual {statistics.median(t['breaks']):.1f} s")
+        if t["wait"] and t["wait_busy"]:
+            a, b = statistics.median(t["wait_busy"]), statistics.median(t["wait"])
+            self.add("answer starts after", None, f"{a:.1f} s with silent work, {b:.1f} s without")
+        both = t["both"]
+        for key, what in (("talking", "while it was talking"), ("listening", "while the patient was talking")):
+            if both.get(key):
+                start = "and_" if key == "talking" else "listening_"
+                rest = ", ".join(f"{k[len(start):].replace('_', ' ')} {v}" for k, v in both.items() if k.startswith(start))
+                self.add(what, None, f"{both[key]} s", f"in those same seconds: {rest}")
+        _bench_trace("mc55.test_done", set=set_label, passed=t["passed"], total=t["runs"], style=style)
+        return t
+
+    async def _case(self, case: Case, menu: str, tag: str) -> dict[str, Any]:
+        world = {k: (list(v) if isinstance(v, list) else v) for k, v in case.world.items()}
+        desk = MseDesk(menu, world)
+        scene = Person(case.empty)
+        marks: dict[str, tuple[float, float]] = {}  # when each recording, raised hand and so on began and ended
+        moments: list[float] = []  # when something arrived while its speech had to go on
+        jobs: list[asyncio.Task] = []
+        last = ""
+        too_short = False
+        order = f"\n\n{case.order}" if case.order else ""
+        async with Rig(self.engine(tools=desk, system_prompt=self.prompt + self._sophon_rules(desk) + order), scene) as rig:
+            await asyncio.sleep(1.5)
+            t0 = time.monotonic()
+            before = ""
+            for step, *arg in case.steps:
+                if step == "say":
+                    marks[arg[0]] = await rig.say(arg[0])
+                    last = arg[0]
+                elif step == "wait":
+                    await asyncio.sleep(arg[0])
+                elif step == "settle":
+                    await rig.until_speaks(marks[last][1], 12)
+                    await rig.until_quiet()
+                elif step == "mark":
+                    before, t0 = rig.text_since(t0), time.monotonic()
+                elif step == "show":
+                    key = arg[0] if arg[0] not in marks else f"{arg[0]} 2"
+                    marks[key] = (scene.show(*arg),) * 2
+                elif step == "react":
+                    jobs.append(asyncio.create_task(self._react(desk, scene, marks, *arg)))
+                elif step == "finding":
+                    await rig.engine.finding(*arg)
+                    moments.append(time.monotonic())
+                elif step == "steer":
+                    await self._steer(rig, arg[0])
+                elif step == "talking":
+                    t = await rig.until_speaks(marks[last][1], 12)
+                    await asyncio.sleep(max(0.0, (t or 0) + arg[0] - time.monotonic()))
+                    too_short = too_short or not (rig.engine.generating or len(rig.play))
+            end = marks[last][1] if last else t0
+            stop = time.monotonic() + case.wait_s
+            while time.monotonic() < stop:
+                calls = [c for c in desk.calls if c.t >= t0]
+                heard = rig.text_since(t0) + " " + getattr(rig.engine, "_turn_text", "")
+                # After a silent answer it gets four more seconds to give it away.
+                told = all(c.t_answer and (not c.answer or not c.answer.private or time.monotonic() - c.t_answer > 4) for c in calls)
+                if all(self._made(w, calls) for w in case.want) and told and rig.spoke_between(end, time.monotonic()) > 0.3:
+                    if not case.quiet and case.say and not case.say.startswith("@") and re.search(case.say, heard, re.I):
+                        break
+                await asyncio.sleep(0.1)
+            await rig.until_quiet(timeout=20)
+            for job in jobs:
+                job.cancel()
+            now = time.monotonic()
+            said = rig.text_since(t0).strip()
+            calls = [c for c in desk.calls if c.t >= t0]
+            notes = [e for e in rig.engine.events if e["event"] == "tool_call" and e["t"] >= t0]
+            thoughts = sum(e["event"] == "think" and e["t"] >= t0 for e in rig.engine.events)
+            self.wav(rig, f"{case.id}-{tag}")
+            if hasattr(rig.engine, "seconds"):
+                self.timelines[f"{self.label} {self.style or menu} {case.id} {tag}"] = list(rig.engine.seconds.values())
+            both = rig.engine.duplex_summary() if hasattr(rig.engine, "duplex_summary") else {}
+            first = await rig.until_speaks(end, 0.1)
+            spoke_s = rig.spoke_between(t0, now)
+            mmhm = marks.get("mmhm", (0.0, 0.0))[1]
+            after_mmhm = rig.spoke_between(mmhm + 0.3, mmhm + 3.0) if mmhm else 0.0
+            during = [rig.during(c.t) for c in calls]
+            moments += [t for c in calls for t in (c.t, c.t_answer) if t]
+            breaks = [g for g in (rig.break_at(t) for t in moments) if g is not None]
+            hushed = rig.spoke_between(marks[case.hush[0]][1], marks[case.hush[1]][0]) if case.hush else 0.0
+
+        why: list[str] = []
+        used: list[Any] = []
+        missing: list[str] = []
+        delays, writes = [], []
+        for want in case.want:
+            t_from = marks.get(want.after, (end, end))[1] if want.after else end
+            hit = next((c for c in calls if c not in used and self._made(want, [c]) and c.t >= t_from - 3), None)
+            if hit is None:
+                near = [f"{c.name} {json.dumps(c.mse)[:80]}{' refused: ' + c.refused if c.refused else ''}" for c in calls]
+                missing.append(f"no {want.name}" + (f" after {want.after}" if want.after else "") + (f" (called {'; '.join(near)})" if near else ""))
+                continue
+            used.append(hit)
+            late = hit.t - t_from
+            delays.append(int(late * 1000))
+            ev = min((e for e in notes if e.get("name") == hit.name), key=lambda e: abs(e["t"] - hit.t), default={})
+            if "write_ms" in ev:
+                writes.append(ev["write_ms"])
+            if late > want.within_s:
+                why.append(f"{want.name} came after {late:.1f} s")
+            if case.id == "all_at_once" and not ev.get("while_speaking"):
+                why.append("it was not talking when it made the call")
+        if len(used) < (case.at_least or len(case.want)):
+            why += missing
+        spare = [c for c in calls if c not in used and c.name not in ALWAYS_FINE + case.allow and c.name not in {w.name for w in case.want}]
+        if spare:
+            why.append("needless " + ", ".join(c.name for c in spare))
+        written = [str(c.mse.get("text") or "") for c in calls if c.name == "note" and not c.refused]
+        why += [f'a note about the wrong thing: "{x[:60]}"' for x in written if case.wrong and re.search(case.wrong, x)]
+        if case.at_least and any(similar(x, y) >= 0.8 for i, x in enumerate(written) for y in written[:i]):
+            why.append("it noted the same thing twice")
+        announced = FILLER.search(said)
+        if announced:
+            why.append(f'it announced its work: "{announced.group(0).strip(" .!?,")}"')
+        if case.hush and hushed > case.hush[2]:
+            why.append(f"it spoke for {hushed:.1f} s when it had to be silent")
+        if case.unbroken and breaks and max(breaks) > BREAK_S:
+            why.append(f"its speech broke off for {max(breaks):.1f} s")
+        if case.thinks and not thoughts and self.target != "sophon":
+            why.append("no thought")
+        if case.quiet and spoke_s >= 0.3:
+            why.append(f"it spoke for {spoke_s:.1f} s")
+        if case.say == "@again":
+            asked = before.rsplit("?", 1)[0].rsplit(".", 1)[-1]
+            if similar(asked, said) < 0.5:
+                why.append(f"not its last question ({asked.strip()[:80]}?)")
+        elif case.say == "@went_on":
+            if after_mmhm < 1.2:
+                why.append("it stopped after mm-hm")
+        elif case.say and first is None:
+            why.append("no reply")
+        elif case.say and not re.search(case.say, said, re.I):
+            why.append("the words that were needed did not come")
+        bad = re.search(case.never, said) if case.never else None
+        if bad:
+            why.append(f'it said "{bad.group(0)[:60]}"')
+        leaks = len(LEAK.findall(said))
+        if leaks:
+            why.append("it named a tool or a colleague's role")
+        wait_s = None if first is None else max(0.0, first - end)
+        if case.replies_within_s and wait_s is not None and wait_s > case.replies_within_s:
+            why.append(f"its reply came after {wait_s:.1f} s")
+        ran = [rig.spoke_between(c.t, c.t_answer) for c in used if c.answer and c.answer.delay_s >= 3 and c.t_answer]
+        return {
+            "ok": None if too_short else not why, "why": "its answer was too short to test" if too_short else "; ".join(why),
+            "said": said, "wanted": len(case.want), "made": len(used), "needless": len(spare), "leaks": leaks, "both": both,
+            "announced": int(bool(announced)), "breaks": breaks, "during": during, "wait_s": wait_s, "busy": bool(calls),
+            "asked": any(c.name in ANSWERS for c in calls),  # the patient waits for a result, so its delay says nothing
+            "delay_ms": statistics.median(delays) if delays else None, "write_ms": statistics.median(writes) if writes else None,
+            "meanwhile_s": ran[0] if ran else None,
+        }  # fmt: skip
+
+    @staticmethod
+    async def _react(desk: MseDesk, scene: Person, marks: dict[str, Any], pattern: str, what: str, after_s: float, hold_s: float) -> None:
+        """The drawn patient does what the screen says."""
+        while not re.search(pattern, desk.screen):
+            await asyncio.sleep(0.1)
+        await asyncio.sleep(after_s)
+        marks[what] = (scene.show(what, hold_s),) * 2
+
+    async def _steer(self, rig: Rig, text: str) -> None:
+        if self.target == "sophon":
+            await rig.engine.inject(f"Private guidance for you, not from the patient. Do not reply to it and never mention it. {text}")
+        else:  # the way a live visit would send it
+            await rig.engine.steer(text)
+
+    def _sophon_rules(self, desk: MseDesk) -> str:
+        """5.5 adds the tool rules itself; SophonV2 gets the same words here."""
+        return "\n\n" + desk.rules() if self.target == "sophon" else ""
+
+    @staticmethod
+    def _made(want: Any, calls: list[Any]) -> bool:
+        return any(
+            c.name == want.name and not c.refused and all(re.search(p, str(c.mse.get(k, "")), re.I) for k, p in want.args.items())
+            for c in calls
+        )
+
+    async def speed(self) -> None:
+        if self.target == "sophon":
+            self.add("speed", None, "5.5 only")
+            return
+        if self._no_tools("speed"):
+            return
+        best = ""
+        for budget, think in (((45, 25), "on"), ((45, 25), "off"), ((80, 45), "on"), ((120, 80), "on")):
+            async with Rig(self.engine(tools=MseDesk("lean"), budget=budget, think=think), Person()) as rig:
+                await asyncio.sleep(1.5)
+                for name in ("explain", "d_nairobi", "d_energy", "d_london"):
+                    _, end = await rig.say(name)
+                    await rig.until_speaks(end, 10)
+                    await asyncio.sleep(2.0)
+                await rig.until_quiet(timeout=20)
+                costs = sorted(rig.engine.unit_ms)
+                wrote = [e["write_ms"] for e in rig.engine.events if e["event"] == "tool_call"]
+                p95 = costs[int(len(costs) * 0.95) - 1] if costs else 0
+                name = f"{budget[0]} listening, {budget[1]} talking" + ("" if think == "on" else ", no thinking")
+                keeps_up = bool(costs) and p95 < 900
+                value = f"p95 {p95:.0f} ms a second, " + (f"calls written in {statistics.median(wrote) / 1000:.1f} s ({len(wrote)})" if wrote else "no calls")
+                self.add(name, None, value, "keeps up" if keeps_up else "too slow for real time")
+                if keeps_up and think == "on":
+                    best = f"MC55_THINK_LISTENING={budget[0]}  MC55_THINK_SPEAKING={budget[1]}"
+                self.wav(rig, f"speed-{budget[0]}-{budget[1]}-{think}")
+        self.add("most thinking that keeps up", bool(best), best or "none")
 
     async def vision(self) -> None:
         plans = ((1, "low"),) if self.target == "sophon" else VISION
@@ -804,12 +1156,35 @@ class Bench:
         for name in tests:
             print(f"\n-- {self.label}: {name}", flush=True)
             try:
-                await getattr(self, name)()
+                test, _, only = name.partition(":")
+                base = test.removesuffix("_full")
+                if base in SETS:
+                    await self._cases(
+                        SETS[base], "lean" if base == test and self.target != "sophon" else "msestream", only, set_name=base
+                    )
+                else:
+                    await getattr(self, test)()
             except Exception as exc:
                 self.add(name, False, f"could not run: {type(exc).__name__}", str(exc)[:300])
 
+    def _timeline_lines(self) -> list[str]:
+        """One case second by second: the plain proof that it does several things at once."""
+        pick = [k for name in (" scribe ", " all_at_once ") for k in self.timelines if name in k][:1] or list(self.timelines)
+        if not pick:
+            return []
+        rows = self.timelines[pick[0]]
+        out = ["", f"## Second by second: {pick[0]}", "", "Every case is in `seconds.json`.", "",
+               "| Second | Frames seen | Patient heard | It says | It thinks | It writes a call | Result arrives |",
+               "| --- | --- | --- | --- | --- | --- | --- |"]  # fmt: skip
+        for r in rows[:60]:
+            said = (r["said"].strip() or "(speech)") if r["spoke_ms"] >= 200 else ""
+            call = ", ".join(r["calls"]) or ("..." if r["call"] else "")
+            cells = (r["unit"], r["frames"], "yes" if r["patient"] else "", said, "yes" if r["think"] else "", call, "yes" if r["results"] else "")
+            out.append("| " + " | ".join(str(c).replace("|", "/").replace("\n", " ") for c in cells) + " |")
+        return out
+
     def report(self, health: dict[str, Any]) -> Path:
-        lines = [f"# {self.target} test, {time.strftime('%Y-%m-%d %H:%M')}", ""]
+        lines = [f"# {self.label} test, {time.strftime('%Y-%m-%d %H:%M')}", ""]
         if health.get("vram_mb"):
             v = health["vram_mb"]
             lines += [
@@ -822,6 +1197,9 @@ class Bench:
             mark = {True: "pass", False: "FAIL", None: ""}[r["ok"]]
             cells = [r["run"], r["test"], mark, r["value"], r["detail"][:400]]
             lines.append("| " + " | ".join(str(c).replace("|", "/").replace("\n", " ") for c in cells) + " |")
+        lines += self._timeline_lines()
+        if self.timelines:
+            (self.out / "seconds.json").write_text(json.dumps(self.timelines, indent=1))
         path = self.out / "report.md"
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         (self.out / "report.json").write_text(json.dumps({"health": health, "rows": self.rows}, indent=1))
@@ -843,7 +1221,7 @@ async def configure(**want: str) -> dict[str, Any]:
 
 async def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("tests", nargs="*", default=["quick"], help="quick, all, or any of " + ", ".join(QUICK + EXTRA))
+    ap.add_argument("tests", nargs="*", default=["quick"], help="quick, all, or any of " + ", ".join(QUICK + DESK + EXTRA))
     ap.add_argument("--target", choices=("minicpm55", "sophon"), default="minicpm55")
     ap.add_argument("--repeat", type=int, default=3)
     ap.add_argument("--minutes", type=float, default=15)
@@ -851,8 +1229,9 @@ async def main() -> int:
     everything = "all" in args.tests
     tests: list[str] = []
     for t in args.tests:
-        tests += {"quick": QUICK, "all": QUICK + EXTRA}.get(t, (t,))
-    unknown = [t for t in tests if t not in QUICK + EXTRA]
+        tests += {"quick": QUICK, "all": QUICK + DESK + EXTRA}.get(t, (t,))
+    sets = (*SETS, *(f"{k}_full" for k in SETS))
+    unknown = [t for t in tests if t.partition(":")[0] not in (QUICK + DESK + EXTRA + sets if ":" not in t else sets)]
     if unknown:
         ap.error(f"unknown test: {', '.join(unknown)}")
     root = Path(os.environ.get("MC55_OUT", "/out"))

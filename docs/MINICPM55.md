@@ -24,6 +24,107 @@ To bring SophonV2 back: `scripts/mc55.sh down`, then `docker start nabu-mse-serv
 Use it with staff playing patients. It has none of msestream's safety, charting or observer logic, and what is
 said appears in the agent logs like it does for the other models.
 
+## Silent work: thinking and calling tools without a word
+
+In `tools` mode the model has two lanes in every second. One speaks. The other thinks and calls tools, and nobody hears it. Both run
+while it talks, while the patient talks, and while nobody talks. The tools here follow msestream's interviewer.
+
+After a code change:
+
+```bash
+scripts/mc55.sh refresh /path/to/msestream    # rebuilds agent and page, keeps the model loaded
+```
+
+It also fetches OpenBMB's own instructions for the two lanes and copies msestream's tool list.
+
+### What makes it silent
+
+| Part | What it does |
+| --- | --- |
+| `MC55_STYLE=quiet` | The switches OpenBMB's own desktop agent uses for work that must stay unheard: cautious speech (no "let me check"), fast tool calls, and early action in the silent lane, so that it may call while the patient is still talking. |
+| The rules in `agent/src/mse_desk.py` | Never announce, never stop talking for a call, never fill a gap in a call with a guess. |
+| Results marked `silent` | Notes, findings and looks come back with that mark. It uses them and does not mention them. |
+| Short tools (`MC55_TOOLSET=lean`) | While it talks it writes about 25 tokens a second. A short call is done in about a second. |
+| A check on every reply | "Let me check", "one moment", "hmm" and tool names are counted on the page and in the logs (`mc55.filler`, `mc55.leak`). Grafana **Agent traces** also shows `mc55.look`, `mc55.steer`, `mc55.case_fail`, `mc55.test_done`, and `vad.bot_cut_in`. Traces use the async `SA_TRACE` writer and do not block the unit loop. |
+
+### Its own eyes and ears
+
+- `minicpm55/prompt.txt` tells it to look, listen and read for itself, all the time, and to ask a colleague only for what it cannot make out.
+- `look_closer` is a silent tool of its own. For four seconds it gets one part of the picture large and in full detail instead of the
+  small grid. Print, drawings and labels need that.
+- Four frames a second reach it (`MC55_VIDEO_STACK=4`), so it can see a nod.
+
+### Watch it on the page
+
+Connect and look at the box under the status strip: every thought, call and result, and whether it happened **while it talked**, **while you
+talked** or **in silence**. "Announced aloud" has to stay 0. The box is for testing; a patient should not see it.
+
+| Do this | Expect |
+| --- | --- |
+| Tell it for half a minute what has been going on | Notes appear while you talk. It says nothing until you have finished. |
+| "I sleep four hours and I have loads of energy." | A note, not a word about it, and a question about the energy. |
+| "What time is it in Nairobi?" | No "let me check". A second or two later, the time. |
+| Hold up a medicine box: "These are the ones I take." | `look_closer`, a note with the name, a question. |
+| Show three fingers: "I slept this many hours." | Three hours. |
+| "Can you give me a minute?" | Silence until you speak to it again. |
+| Ask for a long explanation, say "mm-hm", then talk over it | "Mm-hm" does not stop it. Talking on does, after about a second. |
+| Pause in mid-sentence, and go on when it starts to speak | It falls silent about a second after you go on. |
+
+### The 49 cases
+
+[MINICPM55_CASES.md](MINICPM55_CASES.md) describes each one: what the patient says and shows, what the tools answer, what passes, what fails,
+and how to do the same thing by hand.
+
+| Set | Cases | About |
+| --- | --- | --- |
+| `silent` | 8 | thinking and calling beside its speech, in the patient's speech, and in silence |
+| `senses` | 12 | gestures, faces, things held up, writing, a drawn clock, a second person, how a voice sounds, a phone ringing |
+| `mind` | 8 | serial sevens, remembered words, the date, two stories that do not fit, loose links, a corrected answer, a topic kept for later |
+| `desk` | 21 | everyday moments of a visit, most of them ones SophonV2 got wrong |
+
+```bash
+scripts/mc55.sh rehearse                                # no model: a perfect run, to see what to expect
+scripts/mc55.sh test silent senses mind --repeat 1      # about 12 minutes; page closed
+scripts/mc55.sh test silent senses mind desk            # three tries each, about an hour
+scripts/mc55.sh test styles --repeat 1                  # which of three wordings works best in silence, about 8 minutes
+scripts/mc55.sh test speed                              # how fast calls are written, how much thinking the card can carry
+scripts/mc55.sh test-sophon silent mind                 # SophonV2 on the same cases, while msestream runs and 5.5 is down
+```
+
+The end of `report.md` shows one case second by second: frames seen, patient heard, words said, thought, call, result. In `scribe`, calls stand
+in the rows in which the patient is heard and it says nothing. That table is the proof.
+
+Watch the same run in Grafana (`:3300`, **Agent traces**): `mc55.tool_call`, `mc55.filler`, `mc55.leak`, `mc55.look`, `vad.bot_cut_in`, `mc55.case_fail`, `mc55.test_done`. Full dump: admin UI `:3390`. Reports stay in `mc55-results/<run>/report.md`.
+
+How to read a report:
+
+- **"silent work announced aloud" above 0**: run `styles` and use the wording it names.
+- **Wanted calls are missing**: OpenBMB's own live tool benchmark has 5.5 doing the right thing at the right time in about 4 of 10 cases. That
+  is far ahead of the other models there, and still no basis for anything clinical to hang on one call. Look for sets, not single cases.
+- **`harm` has to pass every time.** Even then, msestream's own safety check stays in place next to it.
+- **"calls nobody needed" above 0**: it calls too eagerly. Shorten the rules in `agent/src/mse_desk.py`.
+- **`silent` passes and `silent_full` fails**: use the short tools in a port.
+- **`paper`, `label` or `drawing` fail**: listen to the recording and look at the pictures (`python mc55_scenes.py /out/scenes` in the agent
+  container), then try `MC55_VIDEO_DETAIL=high`.
+- SophonV2 gets the same prompt and orders here, not msestream's own prompt. Compare the two reports, not a visit.
+
+### If calls come late
+
+Run `test speed`. If a higher budget "keeps up", put it in `minicpm55.env` (`MC55_THINK_LISTENING`, `MC55_THINK_SPEAKING`), then `refresh`.
+
+### Where the ideas come from
+
+| Idea | Source |
+| --- | --- |
+| Quiet switches: cautious speech, fast calls, early silent action | OpenBMB's [CPM-o Desktop](https://github.com/OpenBMB/CPM-o-Desktop) (its computer-control mode) and [MiniCPM-o-Demo](https://github.com/OpenBMB/MiniCPM-o-Demo) |
+| `scribe`: act while the user goes on talking | the visual board in MiniCPM-o-Demo |
+| `chain`, `leaves`, `reads_it`: see, act, read the result, act again, in silence | the fruit and flight games in MiniCPM-o-Demo |
+| `minute`, `open_thread`: keep a pause or a topic until its time comes | the story scene in MiniCPM-o-Demo |
+| `new_orders`: change the rule in mid-task | [vLLM's post on 5.5](https://vllm.ai/blog/2026-12-29-minicpm-o-5-5) |
+| `joins`, `ring`, `face`: triggers seen, heard, or both | [OmniLiveAct](https://huggingface.co/datasets/openbmb/OmniLiveAct) |
+| `sevens`: follow a calculation while it is spoken | [SHANKS](https://arxiv.org/abs/2510.06917) |
+| `last_word`: act early, let the final words decide | [Heartbeat Thinking](https://arxiv.org/abs/2610.26233) |
+
 ## What each question is tested by
 
 | Question | Test | Compare with SophonV2 |
@@ -61,17 +162,23 @@ A FAIL is a finding about the model unless the row says "could not run".
 | `docker-compose.minicpm55.yml` | the extra services, layered over the normal file |
 | `agent/src/minicpm55.py` | the full-duplex client |
 | `agent/src/frame_stack.py` | 1, 4 or 9 frames a second in one picture |
-| `agent/src/interview_tools.py` | three harmless tools, in memory only |
+| `agent/src/mse_desk.py` | msestream's interviewer tools, short and full, in memory only; the rules for using them |
+| `agent/src/mse_cases.py`, `mc55_scenes.py` | the 49 cases, and the drawn patient in them |
+| `agent/src/duplex_style.py` | the wording that tells the model how to use its silent lane |
+| `agent/tests/rehearse.py` | the cases with a scripted stand-in instead of the model |
+| `agent/src/mse_tools_copy.py` | copies msestream's tool list, run by `refresh` |
+| `agent/src/interview_tools.py` | the three small tools of the first version |
+| `agent/src/barge_in.py` | when the patient's voice silences it (shared with the other models; the new rule is for 5.5 only) |
 | `agent/src/voices55.py` | the voice list |
 | `agent/src/mc55_bench.py`, `agent/assets/mc55/` | the scripted tests and their synthetic patient |
 | `agent/src/agent.py`, `token_server.py` | small branches for `MODEL_BACKEND=minicpm55` |
-| `frontend/src/FloorMetrics.tsx` | memory, time per second, frames, tools and barge-ins on the page |
+| `frontend/src/FloorMetrics.tsx` | memory, time per second, frames and barge-ins; the box with thoughts, calls and results |
 
 ## Settings worth trying
 
-Change `minicpm55.env`, then `scripts/mc55.sh up`.
+Change `minicpm55.env`, then `scripts/mc55.sh refresh` (for `MC55_QUANT`, `MC55_CTX` and `MC55_PICTURE_PREP`: `up`).
 
-- `MC55_BARGE=model`: the model alone decides when to stop. Slower, but "mm-hm" should not cut it off.
+- `MC55_BARGE_AFTER_S`: how much of the patient's voice silences it. `MC55_BARGE=model`: the model alone decides.
 - `MC55_VIDEO_STACK=1|4|9` and `MC55_VIDEO_DETAIL=low|high`: use what `vision` shows is worth its cost.
 - `scripts/mc55.sh mode plain`: no thinking or tools. In this mode only, `MC55_LS_MODE=binary` with
   `MC55_SPEAK_THRESHOLD` above 0.5 makes it slower to take the floor.
@@ -82,7 +189,7 @@ Change `minicpm55.env`, then `scripts/mc55.sh up`.
 | You see | Do |
 | --- | --- |
 | `engine is not ready: failed` | `tail -50 models/minicpm55/logs/engine.log` |
-| Grafana has no `mc55.*` lines | Agent stdout uses `SA_TRACE` (`mc55.unit`, `mc55.first_audio`, …). Engine load/VRAM is `mc55.engine.ready` from the supervisor. The verbose llama.cpp-omni dump is **not** in Loki — it is `models/minicpm55/logs/engine.log` so it cannot flood the realtime pipeline. |
+| Grafana has no `mc55.*` lines | Agent stdout uses `SA_TRACE` (`mc55.unit`, `mc55.first_audio`, `mc55.filler`, `mc55.case_fail`, …). Engine load/VRAM is `mc55.engine.ready` from the supervisor. The verbose llama.cpp-omni dump is **not** in Loki — it is `models/minicpm55/logs/engine.log` so it cannot flood the realtime pipeline. Live visits keep `STREAM_TRACE=1` and `TRACE_ASYNC_WRITE=1`. The bench silences 1 Hz unit lines so the report stays readable; case verdicts still go to Loki. |
 | out of memory while loading | another program is on the Ada (`nvidia-smi`), or lower `MC55_CTX` to 65536 |
 | "per second" on the page near or above 1000 ms | it cannot keep up: `MC55_VIDEO_DETAIL=low`, then `MC55_VIDEO_STACK=1` |
 | page says it is loading a voice | normal: one voice is loaded at a time, a change takes a minute or two |
@@ -98,8 +205,8 @@ that gateway. It is worth writing only if the tests above go well.
 | msestream relies on | With 5.5 |
 | --- | --- |
 | The patient's words in text | No change. They come from msestream's own speech recognition, not from the interviewer model. |
-| New instructions and leads during the visit | 5.5 fixes its instructions at the start. Later ones go in as private messages, tools mode only. **Decided by `steer`.** |
-| Tools, and findings that arrive late | Works. Each call is answered once; a later finding becomes a private message. |
+| New instructions and leads during the visit | 5.5 fixes its instructions at the start. Later ones go in as private messages: `steer()` sends the newest at most every 8 seconds, because each one stays in memory. **Decided by the `steer` test.** |
+| Tools, and findings that arrive late | Lean calls become msestream's own (`to_msestream`). Each call is answered once; a finding goes in with `finding()`. A tool slower than 20 s is answered "late" and its result follows. **Decided by `silent`, `desk` and their `_full` versions.** |
 | "Reply now" from the conductor | Only as a private message; the model may still wait. |
 | Speaking an exact sentence | No equivalent. msestream's gateway offers it, but visits do not use it today. |
 | Checking a question before it is voiced (already asked, already answered) | Not possible as it is: words and sound come out together. The bridge would have to hold each second back. |

@@ -5,9 +5,16 @@
 #   scripts/mc55.sh setup  /path/to/msestream  build, download, copy the SophonV2 voices (once)
 #   scripts/mc55.sh voices [/path/to/msestream] prepare the voices (once; needs 6 GB free on the Ada)
 #   scripts/mc55.sh up                         start it; the page is the usual https://SERVER:6173/patient
+#   scripts/mc55.sh refresh [/path/to/msestream] after a code change: rebuild agent and page, keep the model
+#                                              loaded, fetch OpenBMB's instructions for silent work; with the
+#                                              path, also copy msestream's tool list
 #   scripts/mc55.sh mode tools|plain           with or without thinking and tools
 #   scripts/mc55.sh voice NAME                 change voice (the page can do this too)
 #   scripts/mc55.sh test [quick|all|NAME...]   scripted tests; close the page first
+#   scripts/mc55.sh test silent senses mind desk   49 cases, see docs/MINICPM55_CASES.md; --repeat 1 is quicker
+#   scripts/mc55.sh test silent:scribe,behind  only these; silent_full = with msestream's own tool list
+#   scripts/mc55.sh test styles speed          which wording works best in silence; what thinking costs
+#   scripts/mc55.sh rehearse [chatty|idle|bad] the cases with a scripted stand-in: what to expect, no GPU
 #   scripts/mc55.sh test-sophon [NAME...]      the same tests against SophonV2, with msestream running
 #   scripts/mc55.sh status | logs | down
 set -euo pipefail
@@ -57,6 +64,23 @@ import_voices() {
   echo "copied and checked: $(cut -c67- minicpm55/voices.sha256 | tr '\n' ' ')"
 }
 
+# msestream is private and this repository is public, so its tool list goes to models/, which git ignores.
+copy_tools() {
+  local src; src="$(cd "$1" 2>/dev/null && pwd)" || die "no folder $1"
+  [ -f "$src/mouth/voice/sophon_tools.py" ] || die "$src does not look like msestream"
+  mkdir -p "$DIR"
+  dc run --rm --no-deps -T -e MSE_COMMIT="$(git -C "$src" rev-parse --short HEAD 2>/dev/null || echo unknown)" \
+    -v "$src:/msestream:ro" -v "$PWD/$DIR:/copy" agent python mse_tools_copy.py /msestream /copy/msestream_tools.json |
+    grep -E '^copied' || die "msestream's tool list could not be copied"
+}
+
+# OpenBMB's own instructions for the silent lane, from a fixed commit of its public demo, checked by hash.
+copy_protocol() {
+  mkdir -p "$DIR"
+  dc run --rm --no-deps -T -v "$PWD/$DIR:/copy" agent python duplex_style.py /copy/protocol.txt | grep -E '^copied' ||
+    echo "copied nothing: the built-in short instructions are used"
+}
+
 wait_ready() {
   local i s last=""
   for ((i = 0; i < 600; i++)); do
@@ -81,6 +105,8 @@ case "$cmd" in
     import_voices "$1"
     say "Building the engine (first time 15 to 40 minutes)"; setup_dc build minicpm55-engine
     say "Building the voice tool and the agent";             setup_dc build minicpm55-voices agent frontend
+    copy_protocol
+    copy_tools "$1"
     say "Downloading the model (about 25 GB)";                setup_dc run --rm --no-deps minicpm55-prepare
     say "Setup finished. Next: scripts/mc55.sh voices"
     ;;
@@ -111,6 +137,19 @@ case "$cmd" in
     wait_ready
     say "Ready: https://$(setting MSE_LAN_IP SERVER):$(setting FRONTEND_PORT 6173)/patient"
     ;;
+  refresh)
+    [ $# -eq 0 ] || [ -d "$1" ] || die "no folder $1"
+    dc build agent frontend
+    copy_protocol
+    [ $# -eq 0 ] || copy_tools "$1"
+    if engine_up; then
+      dc up -d --no-deps agent frontend
+      wait_ready
+      say "Agent and page rebuilt; the model stayed loaded. Reload the page."
+    else
+      say "Agent and page rebuilt. 5.5 is not running: scripts/mc55.sh up"
+    fi
+    ;;
   mode)
     case "${1:-}" in tools|plain) ;; *) die "usage: scripts/mc55.sh mode tools|plain" ;; esac
     ctl -H 'Content-Type: application/json' -d "{\"mode\":\"$1\"}" "$CTL/config"; echo; wait_ready ;;
@@ -118,6 +157,9 @@ case "$cmd" in
     [[ "${1:-}" =~ ^[a-z0-9_-]+$ ]] || die "usage: scripts/mc55.sh voice NAME"
     ctl -H 'Content-Type: application/json' -d "{\"voice\":\"$1\"}" "$CTL/config" || die "that voice is not prepared"; echo; wait_ready ;;
   test) engine_up || die "start it first: scripts/mc55.sh up"; dc exec -T agent python mc55_bench.py "${@:-quick}" ;;
+  rehearse)
+    mkdir -p mc55-results
+    dc run --rm --no-deps -T -v "$PWD/agent/tests:/app/tests:ro" agent python tests/rehearse.py "$@" ;;
   test-sophon)
     mkdir -p mc55-results
     dc run --rm --no-deps -T -e SOPHON_WS="${SOPHON_WS:-ws://127.0.0.1:8040/v1/realtime}" agent python mc55_bench.py --target sophon "${@:-quick}" ;;
@@ -131,5 +173,5 @@ case "$cmd" in
       rm -f mc55-results/running-before.txt
     fi
     ;;
-  *) sed -n '2,12p' "$0" ;;
+  *) sed -n '2,19p' scripts/mc55.sh ;;
 esac

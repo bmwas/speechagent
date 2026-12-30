@@ -88,7 +88,7 @@ llama.cpp-omni serving `openbmb/MiniCPM-o-5_5-gguf` on one Ada. True full duplex
 - LiveKit is still the only browser/media path. The patient page is the usual `https://<MSE_LAN_IP>:6173/patient`.
 - Voices: seven SophonV2 recordings copied from msestream (`prentiss` default). The engine loads **one voice at start**; a change reloads it (a minute or two).
 - Camera: the engine takes one picture per second. `MC55_VIDEO_STACK=1|4|9` packs that many frames into the picture. Default stack 4, detail `low`.
-- VAD: `VAD_BACKEND=silero`. Default barge-in is client-side (`MC55_BARGE=client`): silence the speaker as soon as the patient talks.
+- VAD: `VAD_BACKEND=silero`. Default barge-in is client-side (`MC55_BARGE=client`): about a second of the patient's voice over the bot silences it; a short "mm-hm" does not.
 
 **5.5 knobs (in `minicpm55.env`)**
 
@@ -101,7 +101,11 @@ llama.cpp-omni serving `openbmb/MiniCPM-o-5_5-gguf` on one Ada. True full duplex
 | `MC55_VIDEO_STACK` | `4` | Frames packed into the one picture the engine takes each second. |
 | `MC55_VIDEO_DETAIL` | `low` | 64 vision tokens a second in total. `high` is slower. |
 | `MC55_PICTURE_PREP` | `cpu` | Proven resize path. `gpu` is newer. |
-| `MC55_BARGE` | `client` | `model` lets the model stop itself (slower; "mm-hm" should not cut it off). |
+| `MC55_BARGE` | `client` | `model` lets the model alone decide when to stop. |
+| `MC55_BARGE_AFTER_S` | `0.7` | Seconds of the patient's voice that silence it. |
+| `MC55_TOOLSET` | `lean` | Nine of msestream's interviewer tools with short calls, and `look_closer`. `msestream` is its own list; `trial` the three small ones. |
+| `MC55_STYLE` | `quiet` | Thinks and calls tools without a word about it, also while the patient talks. `quick` and `card` are the alternatives; `scripts/mc55.sh test styles` compares them. |
+| `MC55_THINK` | `on` | May think, in silence. `off`: calls only. |
 | `PLAYOUT_START_MS` / `PLAYOUT_REBUFFER_MS` | `250` / `250` | Speech arrives in one-second pieces. |
 
 Bring it up on Ada (GPU box only). `.env` stays on the current Qwen/4.5 values; `mc55.sh` layers `minicpm55.env`:
@@ -122,9 +126,47 @@ scripts/mc55.sh status                        # engine /health + compose ps
 scripts/mc55.sh logs                          # engine + agent; full engine log is models/minicpm55/logs/engine.log
 scripts/mc55.sh mode tools|plain
 scripts/mc55.sh voice prentiss
+scripts/mc55.sh refresh /path/to/msestream    # after a code change; the model stays loaded
 scripts/mc55.sh test                          # scripted tests; close the page first
+scripts/mc55.sh test silent senses mind       # thinking and calling in silence, its own eyes and ears, reasoning
+scripts/mc55.sh rehearse                      # the same cases without the model, to see what to expect
 scripts/mc55.sh down                          # stop 5.5 and name what was running before
 ```
+
+### Testing MiniCPM-o 5.5 (49 cases)
+
+The real model has not run these cases yet. First GPU run is on the Ada. Every case is listed in [docs/MINICPM55_CASES.md](docs/MINICPM55_CASES.md). Any announcement of silent work ("Let me check", "one moment", "hmm") is a fail.
+
+Bring-up stays `scripts/mc55.sh up`. After a code change: `scripts/mc55.sh refresh /path/to/msestream`.
+
+Run in this order:
+
+1. `scripts/mc55.sh rehearse good silent` — no model; checks the harness. A perfect stand-in should pass.
+2. `scripts/mc55.sh test silent senses mind --repeat 1` — page closed, about 12 minutes, the real model.
+3. `scripts/mc55.sh test styles --repeat 1` — only if something was announced aloud. It names the wording to put in `minicpm55.env`.
+
+| Set | Cases | What it checks |
+|---|---|---|
+| `silent` | 8 | thinking and calling beside speech, during the patient's speech, and in silence |
+| `senses` | 12 | gestures, faces, things held up, writing, a drawn clock, a second person, a voice, a phone |
+| `mind` | 8 | serial sevens, remembered words, the date, two stories, a corrected answer, a topic kept for later |
+| `desk` | 21 | everyday visit moments, most of them ones SophonV2 got wrong |
+
+On the page: talk for about half a minute about yourself and watch the box under the status strip. Notes must appear while you talk. If it says "Let me check" aloud, that is a fail.
+
+Grafana (`http://<MSE_LAN_IP>:3300`, dashboard **Agent traces**, panel **MiniCPM-o 5.5 silent lane**):
+
+```
+{compose_project="speechagent", event="mc55.tool_call"}
+{compose_project="speechagent", event="mc55.filler"}
+{compose_project="speechagent", event="mc55.leak"}
+{compose_project="speechagent", event="mc55.look"}
+{compose_project="speechagent", event="vad.bot_cut_in"}
+{compose_project="speechagent", event="mc55.case_fail"}
+{compose_project="speechagent", event="mc55.test_done"}
+```
+
+Traces go through the async `SA_TRACE` writer (`TRACE_ASYNC_WRITE=1`); they do not block the unit loop. Reports: `mc55-results/<run>/report.md`. Full log dump: admin UI `http://<MSE_LAN_IP>:3390` or Loki `:3310`. Verbose llama.cpp-omni output stays in `models/minicpm55/logs/engine.log`, not Loki.
 
 Going back to Qwen/4.5: `scripts/mc55.sh down`, then `docker compose up -d --build`. The Ada holds **one** of these models at a time.
 
@@ -451,7 +493,12 @@ Promtail parses the prefix, labels `agent` + `event` + `lane`, and stores `sessi
 | `mc55.first_audio` | Time-to-first-PCM of a turn (`latency_ms` from last user voice) |
 | `mc55.turn` | Turn closed (ttfa/ttft/gap/rtf/audio_ms, text clip) |
 | `mc55.barge` / `mc55.yielded` / `mc55.yield_timeout` / `mc55.talk_over` / `mc55.cut_in` | Interrupt / yield timing |
-| `mc55.think` / `mc55.tool_call` / `mc55.tool_result` / `mc55.tool_error` / `mc55.inject` | Tools-mode thinking and in-memory tools |
+| `mc55.think` / `mc55.tool_call` / `mc55.tool_answered` / `mc55.tool_result` / `mc55.tool_error` / `mc55.inject` | Tools-mode thinking and in-memory tools |
+| `mc55.filler` / `mc55.leak` | It announced its silent work ("let me check") / said a tool's name or a colleague's role aloud |
+| `mc55.look` / `mc55.steer` | `look_closer` enlarged one part of the picture for 4 s / private guidance was injected |
+| `mc55.case_start` / `mc55.case_pass` / `mc55.case_fail` / `mc55.test_done` | One of the 49 cases started, passed, or failed, then the set total |
+| `mc55.rehearse_start` / `mc55.rehearse_done` | Stand-in run of the cases (no GPU) |
+| `vad.bot_cut_in` | 5.5 began in a pause, the patient went on, and we silenced it |
 | `mc55.reconnect` / `mc55.open_retry` / `mc55.warning` | Engine drop, camera late, or engine warning |
 | `mc55.engine.loading` / `mc55.engine.ready` / `mc55.engine.down` / `mc55.engine.failed` | Supervisor load/VRAM/fail (`agent=mc55-engine`). Verbose llama.cpp-omni output stays in `models/minicpm55/logs/engine.log`, not Loki |
 | `error.mc55_event` / `error.mc55_reopen` / `error.mc55_unit` | 5.5 client parse / reopen / unit-loop errors |
