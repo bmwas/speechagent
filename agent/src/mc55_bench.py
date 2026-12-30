@@ -1220,24 +1220,6 @@ async def configure(**want: str) -> dict[str, Any]:
 
 
 async def main() -> int:
-    # #region agent log
-    try:
-        import json as _j, time as _t, urllib.request as _u
-        rec = {"sessionId": "19b8be", "hypothesisId": "A", "location": "agent/src/mc55_bench.py:main", "message": "bench main", "data": {"file": __file__, "has_SETS": "SETS" in globals(), "desk": list(DESK) if "DESK" in globals() else None}, "timestamp": int(_t.time() * 1000), "runId": os.environ.get("DEBUG_RUN_ID", "pre-fix")}
-        line = _j.dumps(rec) + "\n"
-        for p in ("/home/benson/Downloads/speechagent/.cursor/debug-19b8be.log", "/out/debug-19b8be.log", "/tmp/debug-19b8be.log"):
-            try:
-                open(p, "a").write(line)
-            except Exception:
-                pass
-        try:
-            req = _u.Request("http://127.0.0.1:7859/ingest/c2ccdf04-f488-4a28-ad63-9abfd2818982", data=line.encode(), headers={"Content-Type": "application/json", "X-Debug-Session-Id": "19b8be"}, method="POST")
-            _u.urlopen(req, timeout=1)
-        except Exception:
-            pass
-    except Exception:
-        pass
-    # #endregion
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tests", nargs="*", default=["quick"], help="quick, all, or any of " + ", ".join(QUICK + DESK + EXTRA))
     ap.add_argument("--target", choices=("minicpm55", "sophon"), default="minicpm55")

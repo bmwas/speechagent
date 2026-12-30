@@ -4,22 +4,24 @@ Runs next to the 4.5, native and Qwen paths and changes none of them. `.env` is 
 
 ## Commands, in order (GPU server)
 
+MiniCPM-o 5.5 is the default speechagent backend. Wipe stops this stack and drains Ada; it does not delete images or msestream.
+
 ```bash
 cd ~/speechagent
-scripts/mc55.sh check                         # looks, changes nothing
-scripts/mc55.sh setup /path/to/msestream      # once: build, 25 GB download, copies the 7 SophonV2 voices
-scripts/mc55.sh test-sophon                   # optional, while msestream runs: same tests on SophonV2
-# stop SophonV2 when no visit is open:  docker stop nabu-mse-server-sophonv2-1
-scripts/mc55.sh voices                        # once: prepares the voices, needs 6 GB free on the Ada
-scripts/mc55.sh up                            # clears the Ada (asks first), loads, prints the page address
+scripts/start_speechagent.sh all              # wipe stack + Ada, setup if needed, start 5.5
+scripts/start_speechagent.sh rebuild          # after a code change; the model stays loaded
+scripts/rebuild_changed.sh                    # same as rebuild
+scripts/wipe_speechagent.sh                   # stop speechagent, drain Ada, keep images
 scripts/mc55.sh test                          # page closed; about 20 minutes
 scripts/mc55.sh test vision memory voices     # the rest; roughly 45 minutes
-scripts/mc55.sh down                          # stops it and names what was running before
+scripts/start_speechagent.sh down
 ```
 
+First-time by hand (if you skip `all`): `scripts/mc55.sh setup /path/to/msestream`, `scripts/mc55.sh voices`, then `scripts/start_speechagent.sh up`.
+
 Reports and stereo recordings (patient left, interviewer right) land in `mc55-results/`.
-Going back: `scripts/mc55.sh down`, then `docker compose up -d --build` as before.
-To bring SophonV2 back: `scripts/mc55.sh down`, then `docker start nabu-mse-server-sophonv2-1`.
+Going back to Qwen/4.5: `scripts/start_speechagent.sh down`, then `scripts/start_speechagent.sh up --backend vllm`.
+To bring SophonV2 back: `scripts/start_speechagent.sh down`, then `docker start nabu-mse-server-sophonv2-1`.
 
 Use it with staff playing patients. It has none of msestream's safety, charting or observer logic, and what is
 said appears in the agent logs like it does for the other models.
@@ -32,7 +34,8 @@ while it talks, while the patient talks, and while nobody talks. The tools here 
 After a code change:
 
 ```bash
-scripts/mc55.sh refresh /path/to/msestream    # rebuilds agent and page, keeps the model loaded
+scripts/start_speechagent.sh rebuild          # rebuilds agent and page, keeps the model loaded
+# or: scripts/mc55.sh refresh /path/to/msestream
 ```
 
 It also fetches OpenBMB's own instructions for the two lanes and copies msestream's tool list.
@@ -176,7 +179,7 @@ A FAIL is a finding about the model unless the row says "could not run".
 
 ## Settings worth trying
 
-Change `minicpm55.env`, then `scripts/mc55.sh refresh` (for `MC55_QUANT`, `MC55_CTX` and `MC55_PICTURE_PREP`: `up`).
+Change `minicpm55.env`, then `scripts/start_speechagent.sh rebuild` (for `MC55_QUANT`, `MC55_CTX` and `MC55_PICTURE_PREP`: `scripts/start_speechagent.sh up`).
 
 - `MC55_BARGE_AFTER_S`: how much of the patient's voice silences it. `MC55_BARGE=model`: the model alone decides.
 - `MC55_VIDEO_STACK=1|4|9` and `MC55_VIDEO_DETAIL=low|high`: use what `vision` shows is worth its cost.

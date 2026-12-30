@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # MiniCPM-o 5.5 in speechagent.  Run on the GPU server, from anywhere.
 #
+# Day-to-day start / wipe / rebuild: scripts/start_speechagent.sh (5.5 is the default).
+# This file is the 5.5 helper: setup, voices, tests, rehearse, voice, mode.
+#
 #   scripts/mc55.sh check                      look, change nothing
 #   scripts/mc55.sh setup  /path/to/msestream  build, download, copy the SophonV2 voices (once)
 #   scripts/mc55.sh voices [/path/to/msestream] prepare the voices (once; needs 6 GB free on the Ada)
@@ -31,40 +34,6 @@ ctl() { curl -fsS --noproxy 127.0.0.1 -m 10 "$@"; }
 
 gpu() { nvidia-smi -i "$(setting ADA_GPU_INDEX 1)" --query-gpu="$1" --format=csv,noheader,nounits | head -n1 | xargs; }
 engine_up() { [ -n "$(docker ps -q --filter name=speechagent-minicpm55-engine)" ]; }
-# #region agent log
-_dbg() {
-  python3 - "$1" "$2" "$3" <<'PY' || true
-import json, os, sys, time, urllib.request
-hid, msg, data = sys.argv[1], sys.argv[2], sys.argv[3]
-try:
-    payload = json.loads(data)
-except Exception:
-    payload = {"raw": data}
-rec = {"sessionId": "19b8be", "hypothesisId": hid, "location": "scripts/mc55.sh", "message": msg, "data": payload, "timestamp": int(time.time() * 1000), "runId": os.environ.get("DEBUG_RUN_ID", "pre-fix")}
-line = json.dumps(rec) + "\n"
-for p in ("/home/benson/Downloads/speechagent/.cursor/debug-19b8be.log", "/tmp/debug-19b8be.log"):
-    try:
-        open(p, "a").write(line)
-    except Exception:
-        pass
-try:
-    req = urllib.request.Request("http://127.0.0.1:7859/ingest/c2ccdf04-f488-4a28-ad63-9abfd2818982", data=line.encode(), headers={"Content-Type": "application/json", "X-Debug-Session-Id": "19b8be"}, method="POST")
-    urllib.request.urlopen(req, timeout=1)
-except Exception:
-    pass
-PY
-}
-_probe_agent_code() {
-  local where="$1" out=""
-  if [ "$where" = exec ]; then
-    out="$(dc exec -T agent python -c 'import os,mc55_bench; print(mc55_bench.__file__); print("Person", hasattr(mc55_bench,"Person")); print("scenes", os.path.exists("/app/mc55_scenes.py")); print("cases", os.path.exists("/app/mse_cases.py")); print("silent", "silent" in open(mc55_bench.__file__).read())' 2>&1 || true)"
-  else
-    out="$(dc run --rm --no-deps -T agent python -c 'import os,mc55_bench; print(mc55_bench.__file__); print("Person", hasattr(mc55_bench,"Person")); print("scenes", os.path.exists("/app/mc55_scenes.py")); print("cases", os.path.exists("/app/mse_cases.py")); print("silent", "silent" in open(mc55_bench.__file__).read())' 2>&1 || true)"
-  fi
-  _dbg A "container bench probe" "$(python3 -c 'import json,sys; print(json.dumps({"where":sys.argv[1],"probe":sys.argv[2],"host_scenes":__import__("os").path.exists("agent/src/mc55_scenes.py"),"host_cases":__import__("os").path.exists("agent/src/mse_cases.py"),"host_silent":"silent senses mind desk" in open("agent/src/mc55_bench.py").read()}))' "$where" "$out")"
-  printf 'DEBUG bench probe (%s):\n%s\n' "$where" "$out" >&2
-}
-# #endregion
 
 check() {
   local bad=0 v
@@ -190,14 +159,20 @@ case "$cmd" in
   voice)
     [[ "${1:-}" =~ ^[a-z0-9_-]+$ ]] || die "usage: scripts/mc55.sh voice NAME"
     ctl -H 'Content-Type: application/json' -d "{\"voice\":\"$1\"}" "$CTL/config" || die "that voice is not prepared"; echo; wait_ready ;;
-  test) engine_up || die "start it first: scripts/mc55.sh up"; _probe_agent_code exec; dc exec -T agent python mc55_bench.py "${@:-quick}" ;;
+  test)
+    engine_up || die "start it first: scripts/start_speechagent.sh up"
+    # Image copies src at build time. Bind-mount host src so a code drop is used immediately.
+    dc run --rm --no-deps -T -v "$PWD/agent/src:/app/src:ro" -v "$PWD/agent/assets:/app/assets:ro" agent python /app/src/mc55_bench.py "${@:-quick}"
+    ;;
   rehearse)
     mkdir -p mc55-results
-    _probe_agent_code run
-    dc run --rm --no-deps -T -v "$PWD/agent/tests:/app/tests:ro" agent python tests/rehearse.py "$@" ;;
+    # rehearse.py prepends /app/src; mount host src so Person/mse_cases come from this tree.
+    dc run --rm --no-deps -T -v "$PWD/agent/src:/app/src:ro" -v "$PWD/agent/assets:/app/assets:ro" -v "$PWD/agent/tests:/app/tests:ro" agent python tests/rehearse.py "$@"
+    ;;
   test-sophon)
     mkdir -p mc55-results
-    dc run --rm --no-deps -T -e SOPHON_WS="${SOPHON_WS:-ws://127.0.0.1:8040/v1/realtime}" agent python mc55_bench.py --target sophon "${@:-quick}" ;;
+    dc run --rm --no-deps -T -e SOPHON_WS="${SOPHON_WS:-ws://127.0.0.1:8040/v1/realtime}" -v "$PWD/agent/src:/app/src:ro" -v "$PWD/agent/assets:/app/assets:ro" agent python /app/src/mc55_bench.py --target sophon "${@:-quick}"
+    ;;
   status) ctl "$CTL/health" || echo "engine not running"; echo; dc ps ;;
   logs) dc logs --tail 80 minicpm55-engine agent; echo "engine log: $DIR/logs/engine.log" ;;
   down)
@@ -208,5 +183,5 @@ case "$cmd" in
       rm -f mc55-results/running-before.txt
     fi
     ;;
-  *) sed -n '2,19p' scripts/mc55.sh ;;
+  *) sed -n '2,22p' scripts/mc55.sh ;;
 esac

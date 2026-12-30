@@ -1,8 +1,21 @@
 # Real-Time Omni Speech Agent
 
-Talk to **MiniCPM-o 4.5**, **MiniCPM-o 5.5**, or **Qwen3-Omni-30B-A3B** in the browser. The agent hears you, sees your camera, and answers in speech over LiveKit. Inference runs on the remote **RTX 6000 Ada (48 GB, CUDA index 1)**. (Qwen2.5-Omni is text-realtime only — vLLM-Omni does not stream its audio — so the realtime Qwen path is Qwen3-Omni.) MiniCPM-o 5.5 is a 4-bit GGUF full-duplex path started with `scripts/mc55.sh`; it leaves `.env` alone.
+Talk to **MiniCPM-o 4.5**, **MiniCPM-o 5.5**, or **Qwen3-Omni-30B-A3B** in the browser. The agent hears you, sees your camera, and answers in speech over LiveKit. Inference runs on the remote **RTX 6000 Ada (48 GB, CUDA index 1)**. (Qwen2.5-Omni is text-realtime only — vLLM-Omni does not stream its audio — so the realtime Qwen path is Qwen3-Omni.) **MiniCPM-o 5.5 is the default backend.** Start it with `scripts/start_speechagent.sh`; `.env` is not edited.
 
 Everything starts and stops with Docker Compose. Grafana shows every agent action. `docker compose down` **deletes all logs**.
+
+## Start (GPU box, MiniCPM-o 5.5)
+
+```bash
+scripts/start_speechagent.sh all          # wipe this stack + Ada, build, start 5.5, print URLs
+scripts/start_speechagent.sh up           # start or resume 5.5
+scripts/start_speechagent.sh rebuild      # after a code change; the 5.5 model stays loaded
+scripts/rebuild_changed.sh                # same as rebuild
+scripts/wipe_speechagent.sh               # stop speechagent, drain Ada; images and msestream stay
+scripts/start_speechagent.sh down|status|logs
+```
+
+Wipe does **not** delete Docker images, BuildKit cache, `./models`, or other projects. Qwen / 4.5: `scripts/start_speechagent.sh up --backend vllm` or `--backend native`. Tests, voices, and mode stay on `scripts/mc55.sh`.
 
 ## Best so far (locked 2026-10-24)
 
@@ -108,36 +121,34 @@ llama.cpp-omni serving `openbmb/MiniCPM-o-5_5-gguf` on one Ada. True full duplex
 | `MC55_THINK` | `on` | May think, in silence. `off`: calls only. |
 | `PLAYOUT_START_MS` / `PLAYOUT_REBUFFER_MS` | `250` / `250` | Speech arrives in one-second pieces. |
 
-Bring it up on Ada (GPU box only). `.env` stays on the current Qwen/4.5 values; `mc55.sh` layers `minicpm55.env`:
+Bring it up on Ada (GPU box only). `.env` stays on the current Qwen/4.5 values; the launcher layers `minicpm55.env`:
 
 ```bash
 cd /opt/speechagent
-scripts/mc55.sh check                         # looks, changes nothing
-scripts/mc55.sh setup /path/to/msestream      # once: build, ~25 GB download, copy the 7 SophonV2 voices
-# stop SophonV2 / other Ada users when no visit is open
-scripts/mc55.sh voices                        # once: prepare voices, needs ~6 GB free on the Ada
-scripts/mc55.sh up                            # clears the Ada (asks first), loads, prints the page address
+scripts/start_speechagent.sh all              # wipe this stack + Ada, setup if needed, start 5.5
 ```
+
+First-time setup (if you prefer the steps by hand): `scripts/mc55.sh setup /path/to/msestream`, then `scripts/mc55.sh voices`, then `scripts/start_speechagent.sh up`.
 
 Then open `https://<MSE_LAN_IP>:6173/patient` from a laptop on the LAN. Grafana **Agent traces** should show `mc55.engine.ready`, then `mc55.session_open` → `mc55.unit` → `mc55.first_audio`. **Ada GPU** is the 48 GB fit check.
 
 ```bash
-scripts/mc55.sh status                        # engine /health + compose ps
-scripts/mc55.sh logs                          # engine + agent; full engine log is models/minicpm55/logs/engine.log
+scripts/start_speechagent.sh status           # engine /health + compose ps
+scripts/start_speechagent.sh logs             # engine + agent; full engine log is models/minicpm55/logs/engine.log
+scripts/start_speechagent.sh rebuild          # after a code change; the model stays loaded
 scripts/mc55.sh mode tools|plain
 scripts/mc55.sh voice prentiss
-scripts/mc55.sh refresh /path/to/msestream    # after a code change; the model stays loaded
 scripts/mc55.sh test                          # scripted tests; close the page first
 scripts/mc55.sh test silent senses mind       # thinking and calling in silence, its own eyes and ears, reasoning
 scripts/mc55.sh rehearse                      # the same cases without the model, to see what to expect
-scripts/mc55.sh down                          # stop 5.5 and name what was running before
+scripts/start_speechagent.sh down             # stop 5.5
 ```
 
 ### Testing MiniCPM-o 5.5 (49 cases)
 
 The real model has not run these cases yet. First GPU run is on the Ada. Every case is listed in [docs/MINICPM55_CASES.md](docs/MINICPM55_CASES.md). Any announcement of silent work ("Let me check", "one moment", "hmm") is a fail.
 
-Bring-up stays `scripts/mc55.sh up`. After a code change: `scripts/mc55.sh refresh /path/to/msestream`.
+Bring-up stays `scripts/start_speechagent.sh up` (or `all` from scratch). After a code change: `scripts/start_speechagent.sh rebuild`.
 
 Run in this order:
 
@@ -168,7 +179,7 @@ Grafana (`http://<MSE_LAN_IP>:3300`, dashboard **Agent traces**, panel **MiniCPM
 
 Traces go through the async `SA_TRACE` writer (`TRACE_ASYNC_WRITE=1`); they do not block the unit loop. Reports: `mc55-results/<run>/report.md`. Full log dump: admin UI `http://<MSE_LAN_IP>:3390` or Loki `:3310`. Verbose llama.cpp-omni output stays in `models/minicpm55/logs/engine.log`, not Loki.
 
-Going back to Qwen/4.5: `scripts/mc55.sh down`, then `docker compose up -d --build`. The Ada holds **one** of these models at a time.
+Going back to Qwen/4.5: `scripts/start_speechagent.sh down`, then `scripts/start_speechagent.sh up --backend vllm`. The Ada holds **one** of these models at a time.
 
 ## Architecture
 
@@ -195,7 +206,7 @@ msestream keeps `:5173` / `:7860` / `:7880` / `:3000` / `:3100`. This stack uses
 | `livekit` | Self-hosted SFU. Host network so ICE/TURN advertise the GPU LAN IP. |
 | `model-server` | `vllm/vllm-omni:v0.30.0` (prebuilt, includes flash-attn). Pinned to Ada GPU. Profile **`vllm`**. |
 | `minicpm-worker` | OpenBMB MiniCPM-o-Demo PyTorch worker (`/v1/worker/duplex`). Profile **`native`**. Not started with vLLM. |
-| `minicpm55-engine` | llama.cpp-omni + supervisor for MiniCPM-o 5.5 GGUF. Profile **`minicpm55`**, started by `scripts/mc55.sh`. Not started with vLLM or native. |
+| `minicpm55-engine` | llama.cpp-omni + supervisor for MiniCPM-o 5.5 GGUF. Profile **`minicpm55`**, started by `scripts/start_speechagent.sh`. Not started with vLLM or native. |
 | `agent` | Joins the room as a bot, streams A/V into the model, publishes speech back. |
 | `frontend` | Same capture-ui mux as msestream, on **:6173** host network, SPA at `/patient`, proxies `/api` and `/rtc` to loopback. |
 | `loki` / `promtail` / `grafana` | Log pipeline. Anonymous Grafana Admin. |
@@ -206,7 +217,7 @@ msestream keeps `:5173` / `:7860` / `:7880` / `:3000` / `:3100`. This stack uses
 
 ## What Compose does
 
-On the GPU server, **`docker compose up -d --build` is the entire install** for the default Qwen/vLLM stack (and for native 4.5 with `--profile native`). You do not install Python, Node, vLLM, LiveKit, or model weights on the host. MiniCPM-o 5.5 uses `scripts/mc55.sh` instead; see [MiniCPM-o 5.5](#minicpm-o-55-4-bit-gguf-full-duplex).
+On the GPU server, **`scripts/start_speechagent.sh all` is the entire install** for MiniCPM-o 5.5 (default). Qwen/vLLM is `scripts/start_speechagent.sh up --backend vllm`; native 4.5 is `--backend native`. You do not install Python, Node, vLLM, LiveKit, or model weights on the host. See [MiniCPM-o 5.5](#minicpm-o-55-4-bit-gguf-full-duplex).
 
 That one command:
 
@@ -287,12 +298,17 @@ Stop (this **wipes `./logs`**, keeps `./models`):
 docker compose down
 ```
 
-If MiniCPM-o 5.5 is the running backend, stop it with `scripts/mc55.sh down` so the layered compose file is included. Then `docker compose up -d --build` brings Qwen/4.5 back.
+If MiniCPM-o 5.5 is the running backend, stop it with `scripts/start_speechagent.sh down` so the layered compose file is included. Then `scripts/start_speechagent.sh up --backend vllm` brings Qwen/4.5 back.
 
 ## Compose commands (GPU server only)
 
 | Command | What it does |
 |---|---|
+| `scripts/start_speechagent.sh all` | Wipe this stack + Ada, build, start MiniCPM-o 5.5 (default) |
+| `scripts/start_speechagent.sh up` | Start or resume 5.5 (`--backend vllm` / `native` for the others) |
+| `scripts/start_speechagent.sh rebuild` | Rebuild agent + page; 5.5 engine stays loaded |
+| `scripts/rebuild_changed.sh` | Same as `rebuild` |
+| `scripts/wipe_speechagent.sh` | Stop speechagent, drain Ada; images and msestream stay |
 | `docker compose up -d --build` | Build + start the stack for `COMPOSE_PROFILES` (`gpu-free` clears Ada first) |
 | `docker compose run --rm gpu-free` | Stop other Ada users without starting a model |
 | `FREE_ADA_GPU=0 docker compose up -d model-server` | Load vLLM without touching msestream |
@@ -301,7 +317,7 @@ If MiniCPM-o 5.5 is the running backend, stop it with `scripts/mc55.sh down` so 
 | `docker compose logs -f gpu-stats` | Ada VRAM/util samples + rolling avg/p95/peak/headroom verdicts |
 | `docker compose logs -f model-server` | vLLM-Omni / weight download |
 | `docker compose logs -f minicpm-worker` | Native PyTorch worker (profile `native`) |
-| `scripts/mc55.sh up` / `status` / `logs` / `down` | MiniCPM-o 5.5 layered stack (leaves `.env` alone) |
+| `scripts/mc55.sh test` / `rehearse` / `voice` / `mode` | MiniCPM-o 5.5 tests and knobs |
 | `docker compose logs -f livekit` | SFU / ICE |
 | `docker compose restart agent` | Bounce the bot without unloading weights |
 | `docker compose up -d --build model-server agent` | Reload after changing `MODEL_NAME` |
@@ -309,7 +325,7 @@ If MiniCPM-o 5.5 is the running backend, stop it with `scripts/mc55.sh down` so 
 
 ## Switch models / backends
 
-`COMPOSE_PROFILES` and `MODEL_BACKEND` must match. **Never set both `vllm` and `native`** — Ada cannot hold both. MiniCPM-o 5.5 is a third exclusive backend: start it with `scripts/mc55.sh`, not by editing `.env`.
+`COMPOSE_PROFILES` and `MODEL_BACKEND` must match. **Never set both `vllm` and `native`** — Ada cannot hold both. MiniCPM-o 5.5 is the default launcher backend: `scripts/start_speechagent.sh up`. Do not put 5.5 into `.env`.
 
 vLLM-Omni MiniCPM duplex (default):
 
@@ -355,12 +371,9 @@ python3 scripts/native_probe.py --wav /path/to/16k_mono.wav --url http://127.0.0
 MiniCPM-o 5.5 (4-bit GGUF, full duplex, tools, up to 9 camera frames a second). Own layer; `.env` is not edited. Full sequence: [MiniCPM-o 5.5](#minicpm-o-55-4-bit-gguf-full-duplex) and [docs/MINICPM55.md](docs/MINICPM55.md).
 
 ```bash
-scripts/mc55.sh check
-scripts/mc55.sh setup /path/to/msestream
-scripts/mc55.sh voices
-scripts/mc55.sh up
+scripts/start_speechagent.sh all
 # page: https://<MSE_LAN_IP>:6173/patient
-scripts/mc55.sh down
+scripts/start_speechagent.sh down
 ```
 
 `VAD_BACKEND=silero` (default) uses LiveKit’s bundled Silero VAD for barge-in / turn edges on every backend. `VAD_BACKEND=energy` is the old RMS hangover detector.
@@ -541,9 +554,12 @@ speechagent/
   third_party/MiniCPM-o-Demo  OpenBMB submodule (optional on the host)
   scripts/ensure-minicpm-demo.sh  Fill the submodule, or clone the pinned SHA
   scripts/native_probe.py     Worker protocol smoke test (no LiveKit)
-  scripts/mc55.sh             MiniCPM-o 5.5 layered compose (leaves `.env` alone)
-  minicpm55/                  llama.cpp-omni engine, supervisor, voice builder
-  docker-compose.minicpm55.yml  extra 5.5 services, layered by mc55.sh
+  scripts/start_speechagent.sh  default launcher (5.5): all / up / rebuild / down
+  scripts/wipe_speechagent.sh   stop this stack, drain Ada; images stay
+  scripts/rebuild_changed.sh    same as start_speechagent.sh rebuild
+  scripts/mc55.sh               MiniCPM-o 5.5 helper: setup, test, rehearse, voice, mode
+  minicpm55/                    llama.cpp-omni engine, supervisor, voice builder
+  docker-compose.minicpm55.yml  extra 5.5 services, layered by the launcher
   docs/MINICPM55.md           5.5 bring-up and tests on the Ada
   obs/                        Loki, Promtail, Grafana, janitor
   admin-ui/                   Loki export dashboard (`:3390`)
@@ -575,7 +591,7 @@ See [`.env`](.env). Important knobs:
 | `ADA_GPU_INDEX` | `1` | Host `nvidia-smi` index of the Ada 48 GB |
 | `FREE_ADA_GPU` | `1` | Stop other Ada GPU users before vLLM loads |
 | `MODEL_NAME` | `openbmb/MiniCPM-o-4_5` | Which omni weights to load |
-| `MODEL_BACKEND` | `vllm` | `vllm` = vLLM-Omni. `native` = OpenBMB PyTorch worker (MiniCPM only). `minicpm55` is set by `minicpm55.env` via `scripts/mc55.sh`, not `.env`. |
+| `MODEL_BACKEND` | `vllm` | In `.env` this is Qwen/vLLM. The launcher default is MiniCPM-o 5.5 via `minicpm55.env`, not `.env`. `native` = OpenBMB PyTorch worker (MiniCPM 4.5 only). |
 | `COMPOSE_PROFILES` | `vllm` | Must match `MODEL_BACKEND`. Never `vllm,native`. `minicpm55` is its own profile. |
 | `VAD_BACKEND` | `silero` | `silero` = LiveKit bundled Silero. `energy` = RMS hangover. |
 | `NATIVE_CHUNK_MS` | `1000` | Native duplex input unit size (OpenBMB 1 s float32). |
