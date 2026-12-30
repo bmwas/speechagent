@@ -29,7 +29,32 @@ sys.path[:0] = [str(HERE.parent / "src"), str(HERE)]
 from fake_o5_engine import FakeEngine, serve  # noqa: E402
 
 import mc55_bench as bench  # noqa: E402
-from mc55_bench import Person, Rig  # noqa: E402
+# #region agent log
+def _dbg(hid: str, msg: str, data: dict) -> None:
+    import json as _j, time as _t, urllib.request as _u
+    rec = {"sessionId": "19b8be", "hypothesisId": hid, "location": "agent/tests/rehearse.py", "message": msg, "data": data, "timestamp": int(_t.time() * 1000), "runId": os.environ.get("DEBUG_RUN_ID", "pre-fix")}
+    line = _j.dumps(rec) + "\n"
+    for p in ("/home/benson/Downloads/speechagent/.cursor/debug-19b8be.log", "/out/debug-19b8be.log", "/tmp/debug-19b8be.log"):
+        try:
+            Path(p).parent.mkdir(parents=True, exist_ok=True)
+            with open(p, "a") as f:
+                f.write(line)
+        except Exception:
+            pass
+    try:
+        req = _u.Request("http://127.0.0.1:7859/ingest/c2ccdf04-f488-4a28-ad63-9abfd2818982", data=line.encode(), headers={"Content-Type": "application/json", "X-Debug-Session-Id": "19b8be"}, method="POST")
+        _u.urlopen(req, timeout=1)
+    except Exception:
+        pass
+_dbg("A", "rehearse imported bench", {"bench_file": getattr(bench, "__file__", ""), "has_Person": hasattr(bench, "Person"), "scenes": Path("/app/mc55_scenes.py").exists(), "cases": Path("/app/mse_cases.py").exists(), "src_on_path": str(HERE.parent / "src"), "src_exists": (HERE.parent / "src").is_dir(), "sys_path0": sys.path[:4]})
+# #endregion
+try:
+    from mc55_bench import Person, Rig  # noqa: E402
+except ImportError as exc:
+    # #region agent log
+    _dbg("B", "Person import failed", {"error": str(exc), "bench_file": getattr(bench, "__file__", ""), "names": [n for n in dir(bench) if n[:1].isupper()][:20]})
+    # #endregion
+    raise
 from mse_cases import SETS  # noqa: E402
 from trace import STREAM_LANE, trace  # noqa: E402
 
