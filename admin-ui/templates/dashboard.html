@@ -6,15 +6,15 @@
   <title>speechagent Admin – Loki export</title>
   <style>
     :root {
-      color-scheme: dark;
-      --bg: #0d1016;
-      --fg: #e7eaf0;
-      --muted: #9aa3b2;
-      --bus: #ff8a5c;
-      --ada: #2fd0d6;
-      --card: #151a24;
-      --border: #242b37;
-      --info: #5c7fa8;
+      color-scheme: light;
+      --bg: #f4f7fb;
+      --fg: #1a2230;
+      --muted: #5b6573;
+      --bus: #d45a2a;
+      --ada: #0f8f96;
+      --card: #ffffff;
+      --border: #d5dde8;
+      --info: #3d5a80;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--fg); }
@@ -30,6 +30,7 @@
       justify-content: space-between;
       gap: 1rem;
       flex-wrap: wrap;
+      background: var(--card);
     }
     .eyebrow {
       font-family: ui-monospace, monospace;
@@ -42,7 +43,7 @@
     h1 { font-size: 1.4rem; margin: 0.2rem 0 0; }
     .header a { color: var(--ada); text-decoration: none; font-size: 0.9rem; }
     .header a:hover { text-decoration: underline; }
-    .main { max-width: 720px; margin: 0 auto; padding: 2rem 1.5rem; }
+    .main { max-width: 720px; margin: 0 auto; padding: 2rem 1.5rem; display: grid; gap: 1.1rem; }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
@@ -61,13 +62,15 @@
       border-radius: 8px;
       text-decoration: none;
     }
-    .card-links a.secondary { background: var(--bus); color: #1a120e; }
+    .card-links a.primary { background: var(--ada); color: #fff; }
+    .card-links a.primary:hover { filter: brightness(1.06); }
+    .card-links a.secondary { background: var(--bus); color: #fff; }
     .card-links a.secondary:hover { filter: brightness(1.08); }
     .card-links a.split-export {
       background: var(--info);
       color: #fff;
     }
-    .card-links a.split-export:hover { background: #4d6e94; color: #fff; }
+    .card-links a.split-export:hover { background: #334d6e; color: #fff; }
   </style>
 </head>
 <body>
@@ -80,6 +83,14 @@
   </header>
   <main class="main">
     <section class="card">
+      <h2>Visit</h2>
+      <p class="muted">Open the live room or the qualitative example cards. Pick a voice on /patient, then Enter — LiveKit and the agent stay closed until then.</p>
+      <div class="card-links">
+        <a id="patient-link" class="primary" href="https://127.0.0.1:6173/patient">Open /patient</a>
+        <a id="examples-link" class="primary" href="https://127.0.0.1:6173/examples">Open /examples</a>
+      </div>
+    </section>
+    <section class="card">
       <h2>Loki logs</h2>
       <p class="muted">Export all Loki logs downloads every stream Promtail keeps for <span class="mono">{compose_project="speechagent"}</span> from the 24h lookback. The file is <span class="mono">.ndjson.txt</span> so Drive can open it as text.</p>
       <p class="muted">Export split loki logs downloads one zip. Inside are the same logs as <span class="mono">.ndjson.txt</span> files of at most 9.99 MB each. Upload an inner text file, not the zip, if Drive must read it.</p>
@@ -91,8 +102,10 @@
     </section>
   </main>
   <script>
-    document.getElementById("grafana-link").href =
-      "http://" + location.hostname + ":3300";
+    var host = location.hostname;
+    document.getElementById("grafana-link").href = "http://" + host + ":3300";
+    document.getElementById("patient-link").href = "https://" + host + ":6173/patient";
+    document.getElementById("examples-link").href = "https://" + host + ":6173/examples";
   </script>
 </body>
 </html>

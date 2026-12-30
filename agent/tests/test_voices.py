@@ -220,6 +220,29 @@ class TokenVoiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.ts._humans.get("default"))
         self.assertFalse(self.ts._bots)
 
+    async def test_missing_voice_does_not_register_human(self) -> None:
+        from fastapi import Request
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/livekit/token",
+            "raw_path": b"/api/livekit/token",
+            "query_string": b"role=patient&room=default",
+            "headers": [],
+            "client": ("127.0.0.1", 9),
+            "server": ("test", 80),
+        }
+        request = Request(scope)
+        resp = await self.ts.livekit_token(request)
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn(b"Pick a voice first", resp.body)
+        self.assertFalse(self.ts._humans.get("default"))
+        self.assertFalse(self.ts._bots)
+
     async def test_conflict_does_not_register_human(self) -> None:
         class Bot:
             voice_id = "original"

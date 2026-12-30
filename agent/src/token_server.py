@@ -419,7 +419,7 @@ async def _voice55_hold(voice_id: str) -> str | None:
     except Exception as exc:
         return f"Could not switch voice: {str(exc)[:120]}"
     _ready_cache = None
-    return f"Loading the voice '{voice_id}'. This takes a minute or two; the page connects by itself."
+    return f"Loading the voice '{voice_id}'. This takes a minute or two; click Enter again when the engine is ready."
 
 
 @app.post("/api/livekit/token")
@@ -431,6 +431,10 @@ async def livekit_token(request: Request):
     role = (request.query_params.get("role") or "patient").strip().lower() or "patient"
     room_id = (request.query_params.get("room") or "default").strip() or "default"
     identity = f"{role}-{uuid.uuid4().hex[:8]}"
+    voice_raw = (request.query_params.get("voice") or "").strip()
+    if role == "patient" and not voice_raw:
+        trace_stream("speech", "voice.validate_fail", error="voice required", room=room_id)
+        return JSONResponse({"ok": False, "error": "Pick a voice first."}, status_code=400)
     family = _model_family()
     voice_id: str
     if _is_v55():

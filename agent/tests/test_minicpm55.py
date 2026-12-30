@@ -30,7 +30,7 @@ from interview_tools import InterviewTools  # noqa: E402
 from minicpm55 import FILLER, LEAK, MiniCPM55Engine  # noqa: E402
 from duplex_style import SHORT_PROTOCOL, STYLES, extract, framing, protocol  # noqa: E402
 from mc55_bench import Rig, assets  # noqa: E402
-from mse_cases import ALL, EXPECT, LINES, explain  # noqa: E402
+from mse_cases import ALL, EXPECT, LINES, QUAL, explain, examples_cards, examples_payload  # noqa: E402
 from mse_desk import LOCAL, TOPICS, Answer, MseDesk, catalogue, clock, lean_specs, make_tools, msestream_specs, problem, rules, to_msestream  # noqa: E402
 
 LOUD = (np.sin(np.arange(320) * 0.3) * 6000).astype("<i2").tobytes()
@@ -514,10 +514,32 @@ class SilentLaneTests(unittest.IsolatedAsyncioTestCase):
         ids = [c.id for c in ALL]
         self.assertEqual(len(ids), len(set(ids)))
         self.assertEqual(set(ids), set(EXPECT))
+        self.assertEqual(set(ids), set(QUAL))
+        for c in ALL:
+            q = QUAL[c.id]
+            self.assertGreaterEqual(len(q.examples), 3, c.id)
+            self.assertIn(q.page, {"yes", "partial", "scripted"}, c.id)
+            for field in (q.setup, q.chart, q.hear, q.fail):
+                self.assertTrue(field.strip(), c.id)
+        cards = examples_cards()
+        self.assertEqual(len(cards), sum(len(QUAL[c.id].examples) for c in ALL))
+        self.assertEqual({card["case"] for card in cards}, set(ids))
+        self.assertEqual(len({card["id"] for card in cards}), len(cards))
+        payload = examples_payload()
+        self.assertEqual(payload["cases"], len(ALL))
+        self.assertEqual(payload["examples"], len(cards))
+        json_path = Path(__file__).resolve().parents[2] / "frontend" / "src" / "examples.json"
+        if json_path.is_file():
+            self.assertEqual(
+                json.loads(json_path.read_text(encoding="utf-8"))["cards"],
+                payload["cards"],
+                "write it again: python3 agent/src/mse_cases.py --examples",
+            )
         guide = Path(__file__).resolve().parents[2] / "docs" / "MINICPM55_CASES.md"
         text = explain()
         for c in ALL:
             self.assertIn(f"### {c.id}:", text)
+            self.assertIn("**Examples you can say or do.**", text)
             for step, *a in c.steps:
                 if step == "say":
                     self.assertTrue((assets() / f"{a[0]}.wav").is_file(), a[0])

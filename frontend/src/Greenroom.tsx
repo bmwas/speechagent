@@ -21,6 +21,7 @@ type Props = {
   signalOk: boolean;
   signalDetail: string;
   voicePicker: ReactNode;
+  voiceChosen: boolean;
   insecure: boolean;
   host: string;
   onEnter: () => void;
@@ -32,7 +33,7 @@ type Check = {
   done: boolean;
 };
 
-function checks(ready: Admission | null, signalOk: boolean): Check[] {
+function checks(ready: Admission | null, signalOk: boolean, voiceChosen: boolean): Check[] {
   const modelServing = Boolean(ready?.model_http && ready?.models_ok);
   const engineUp = Boolean(ready?.stream_ok || ready?.engine_ready);
   return [
@@ -40,6 +41,7 @@ function checks(ready: Admission | null, signalOk: boolean): Check[] {
     { id: "model", label: "Model HTTP is serving", done: modelServing },
     { id: "engine", label: "Speech engine accepted a socket", done: engineUp },
     { id: "signal", label: "Browser completed wss to this page", done: signalOk },
+    { id: "voice", label: "A voice is chosen", done: voiceChosen },
   ];
 }
 
@@ -51,28 +53,36 @@ export default function Greenroom({
   signalOk,
   signalDetail,
   voicePicker,
+  voiceChosen,
   insecure,
   host,
   onEnter,
 }: Props) {
   const admit = Boolean(ready?.admit);
-  const items = checks(ready, signalOk);
-  const canEnter = admit && signalOk;
+  const items = checks(ready, signalOk, voiceChosen);
+  const engineOk = admit && signalOk;
+  const canEnter = engineOk && voiceChosen;
   const title = canEnter
     ? needGesture
-      ? "Engine is ready — click Enter"
+      ? "Voice chosen — click Enter"
       : connecting
         ? "Entering the room"
-        : "Engine is ready"
-    : admit
-      ? "Waiting for this browser"
-      : "Waiting for the engine";
+        : "Voice chosen — click Enter"
+    : !voiceChosen && engineOk
+      ? "Pick a voice"
+      : admit
+        ? "Waiting for this browser"
+        : "Waiting for the engine";
   const detail = !admit
     ? ready?.message ||
       "The model is still loading. Camera, mic, and Connect stay locked until it can hear you."
-    : signalOk
-      ? "Engine is ready. We will walk you in."
-      : "Chrome has not finished a secure WebSocket to this origin. Reload, Advanced → Proceed, then click Enter. LiveKit is already up.";
+    : !signalOk
+      ? "Chrome has not finished a secure WebSocket to this origin. Reload, Advanced → Proceed, then click Enter. LiveKit is already up."
+      : !voiceChosen
+        ? "Choose a voice below, then click Enter. LiveKit and the agent stay closed until you pick one."
+        : needGesture
+          ? "Browser needs a click for camera and mic."
+          : "Click Enter to open the room.";
 
   return (
     <div className="greenroom" role="dialog" aria-modal="true" aria-labelledby="greenroom-title">
@@ -102,16 +112,18 @@ export default function Greenroom({
             onClick={onEnter}
             disabled={!canEnter || connecting || insecure}
           >
-            {connecting ? "Entering…" : canEnter ? "Enter" : "Waiting…"}
+            {connecting ? "Entering…" : canEnter ? "Enter" : voiceChosen ? "Waiting…" : "Pick a voice"}
           </button>
           <span className="status">
             {canEnter
               ? needGesture
                 ? "browser needs a click for camera/mic"
-                : "admitting automatically"
-              : signalOk
-                ? ready?.phase || "checking"
-                : signalDetail || "checking browser socket"}
+                : "pick Enter to open the room"
+              : !voiceChosen && engineOk
+                ? "pick a voice, then Enter"
+                : signalOk
+                  ? ready?.phase || "checking"
+                  : signalDetail || "checking browser socket"}
           </span>
         </div>
         {error ? <p className="muted">error: {error}</p> : null}

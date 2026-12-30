@@ -72,13 +72,13 @@ Open from a **laptop on the LAN** (not `127.0.0.1` of the GPU box):
 - Patient UI: `https://<MSE_LAN_IP>:6173/patient` — Chrome **Advanced → Proceed** (self-signed)
 - HTTP on the **same** `:6173` 308s to that HTTPS URL (never to 127.0.0.1, never drops the port)
 - LiveKit signaling is same-origin `wss://<MSE_LAN_IP>:6173/rtc`
-- Click **Connect**, allow camera + mic, headphones on, talk
+- Pick a voice, then **Enter**. Allow camera + mic, headphones on, talk. LiveKit stays closed until a voice is chosen.
 - Grafana: `http://<MSE_LAN_IP>:3300` (anonymous Admin). **Not** msestream `:3000`.
   - **Agent logs** (home dashboard) — model-server KV/CUDA errors + per-service stdout
   - **Agent traces** — `SA_TRACE` events (`duplex.*`, `mc55.*`, barge-in, video.frame)
   - **Realtime stream** — duplex (`duplex.video_attach` → `duplex.first_audio`), Qwen (`qwen.video_frame` → `qwen.request` → `qwen.first_audio`), or MiniCPM-o 5.5 (`mc55.session_open` → `mc55.unit` → `mc55.first_audio`) then playout (`lane=stream`)
   - **Ada GPU** — VRAM / util / power over time plus sampler-computed 1m/5m/15m avg, p50, p95, peak, min headroom, duty cycle (`/d/speechagent-gpu`)
-- Admin: `http://<MSE_LAN_IP>:3390` — **Export all Loki logs** (`.ndjson.txt`) or **Export split loki logs** (zip of `.ndjson.txt` parts, each at most 9.99 MB). 24h lookback. Grafana Explore is capped at 5000 lines; this dump pages past that. `docker compose down` still wipes `./logs`.
+- Admin: `http://<MSE_LAN_IP>:3390` — links `/patient`, `/examples`, Grafana, **Export all Loki logs** (`.ndjson.txt`) and **Export split loki logs** (zip of `.ndjson.txt` parts, each at most 9.99 MB). 24h lookback. Grafana Explore is capped at 5000 lines; this dump pages past that. `docker compose down` still wipes `./logs`.
 
 msestream `/patient` stays at `:5173`. This agent is `:6173`.
 

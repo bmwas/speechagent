@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import Examples from "./Examples";
 import { upgradeLanHttp } from "./upgradeHttps";
 import "./styles.css";
 
@@ -13,8 +14,10 @@ if (typeof window !== "undefined") {
   }
 }
 
+const page = window.location.pathname.replace(/\/$/, "") || "/";
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    {page === "/examples" ? <Examples /> : <App />}
   </StrictMode>,
 );

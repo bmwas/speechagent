@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { GENDERS_MINICPM, GENDERS_QWEN, stickerFor, type VoiceFamily, type VoiceGender, type VoiceInfo } from "./voices";
 
 type Props = {
@@ -5,6 +6,7 @@ type Props = {
   selectedId: string;
   disabled: boolean;
   family: VoiceFamily;
+  lastUsedName?: string;
   onSelect: (id: string) => void;
 };
 
@@ -12,17 +14,26 @@ function sortVoices(list: VoiceInfo[]): VoiceInfo[] {
   return [...list].sort((a, b) => Number(b.featured) - Number(a.featured) || a.name.localeCompare(b.name));
 }
 
-export default function VoicePicker({ voices, selectedId, disabled, family, onSelect }: Props) {
-  const selected = voices.find((v) => v.id === selectedId) || voices[0];
-  // For Qwen, default to "female" if no selection; for MiniCPM default to "original"
+export default function VoicePicker({
+  voices,
+  selectedId,
+  disabled,
+  family,
+  lastUsedName,
+  onSelect,
+}: Props) {
   const defaultGender: VoiceGender = family === "qwen" ? "female" : "original";
-  const gender: VoiceGender = selected?.gender || defaultGender;
+  const [tab, setTab] = useState<VoiceGender>(defaultGender);
+  const selected = voices.find((v) => v.id === selectedId);
+  const gender: VoiceGender = tab;
   const visible = sortVoices(voices.filter((v) => v.gender === gender));
   const genders = family === "qwen" ? GENDERS_QWEN : GENDERS_MINICPM;
   const kicker = family === "qwen" ? "pick a built-in speaker" : "pick a speaking buddy";
-
   const boothTitle = family === "qwen" ? "Speaker" : "Voice closet";
-  const defaultLabel = family === "qwen" ? "Chelsie" : "Original";
+
+  useEffect(() => {
+    setTab(family === "qwen" ? "female" : "original");
+  }, [family]);
 
   return (
     <section className="voice-booth" aria-labelledby="voice-booth-title">
@@ -32,28 +43,37 @@ export default function VoicePicker({ voices, selectedId, disabled, family, onSe
           <h2 id="voice-booth-title">{boothTitle}</h2>
         </div>
         <p className="voice-selected" aria-live="polite">
-          <span className="voice-sticker" aria-hidden="true">
-            {selected ? stickerFor(selected) : "★"}
-          </span>
-          {selected ? `${selected.name} · ${selected.blurb}` : defaultLabel}
+          {selected ? (
+            <>
+              <span className="voice-sticker" aria-hidden="true">
+                {stickerFor(selected)}
+              </span>
+              {selected.name} · {selected.blurb}
+            </>
+          ) : (
+            <>
+              Pick a voice
+              {lastUsedName ? ` · last time: ${lastUsedName}` : ""}
+            </>
+          )}
         </p>
       </div>
       <div className="voice-tabs" role="tablist" aria-label="Voice gender">
-        {genders.map((tab) => {
-          const active = tab.id === gender;
-          const first = sortVoices(voices.filter((v) => v.gender === tab.id))[0];
+        {genders.map((item) => {
+          const active = item.id === gender;
+          const first = sortVoices(voices.filter((v) => v.gender === item.id))[0];
           return (
             <button
-              key={tab.id}
+              key={item.id}
               type="button"
               role="tab"
               aria-selected={active}
               className={active ? "voice-tab on" : "voice-tab"}
               disabled={disabled || !first}
-              onClick={() => first && onSelect(first.id)}
+              onClick={() => setTab(item.id)}
             >
-              <span>{tab.label}</span>
-              <small>{tab.hint}</small>
+              <span>{item.label}</span>
+              <small>{item.hint}</small>
             </button>
           );
         })}

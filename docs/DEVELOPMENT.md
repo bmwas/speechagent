@@ -85,7 +85,7 @@ The page reaches them under its own address; `serve.mjs` passes `/api` and `/hea
 | `GET /health` | is the agent up, which model, which rooms |
 | `GET /api/ready` | may the page connect, and if not, why |
 | `GET /api/voices` | the voices of the running model |
-| `POST /api/livekit/token` | a room token. Starts the bot. `?voice=` chooses the voice |
+| `POST /api/livekit/token` | a room token. Starts the bot. `?voice=` is required for the patient role; missing voice is 400 and no bot starts |
 | `POST /api/livekit/leave` | ends the visit when the last person has left |
 | `GET /api/live` | what is happening now, for the strip and the Session Lab |
 | `GET /api/tools/chart?room=&visit=&after=` | the tool chart: only what changed since `after`. The last visit stays readable |

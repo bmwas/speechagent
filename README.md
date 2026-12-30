@@ -48,7 +48,7 @@ scripts/start_speechagent.sh all --msestream /path/to/msestream
 scripts/start_speechagent.sh up
 ```
 
-Both stop whatever else uses the Ada, SophonV2 included. Then, on a laptop in the same network, open `https://<server>:6173/patient`, accept the certificate, put headphones on, and connect.
+Both stop whatever else uses the Ada, SophonV2 included. Then, on a laptop in the same network, open `https://<server>:6173/patient`, accept the certificate, put headphones on, pick a voice, then Enter. LiveKit and the agent stay closed until a voice is chosen.
 
 | Do this | A good model |
 |---|---|
@@ -95,8 +95,9 @@ No speech recognition, language model and voice in a row: one model takes in sou
 | Open | Address |
 |---|---|
 | Talk to it | `https://<server>:6173/patient` |
+| Qualitative examples (one card each) | `https://<server>:6173/examples` |
 | Grafana (dashboard **Agent traces**) | `http://<server>:3300` |
-| Download the logs | `http://<server>:3390` |
+| Admin (logs, /patient, /examples) | `http://<server>:3390` |
 
 **Stopping deletes the logs.** Download them before `scripts/start_speechagent.sh down`. Test reports, models and images stay.
 

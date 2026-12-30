@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="292" viewBox="0 0 900 292" role="img" aria-labelledby="t d">
+  <title id="t">How to score a visit by hand</title>
+  <desc id="d">Four steps: connect on the patient page, do one example, watch the tool chart, mark Pass or Fail on the tracking sheet or the examples card. Copy visit and row from Exact text so the same call can be found in Loki.</desc>
+  <style>
+    text { font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Arial, sans-serif; fill: #171b24; }
+    .m { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; }
+    .h { font-size: 21px; font-weight: 700; } .n { font-size: 16px; font-weight: 600; } .b { font-size: 14.5px; }
+    .s { font-size: 13.5px; } .mut { fill: #525b69; } .w { fill: #fff; }
+    .youT { fill: #0b7378; } .itT { fill: #b83f1a; } .quietT { fill: #5b3fd6; } .goodT { fill: #157a42; } .warnT { fill: #8a5d05; }
+    .page { fill: #f7f9fb; stroke: #dbe1e9; } .panel { fill: #eef1f5; stroke: #cdd4de; } .card { fill: #fff; stroke: #cdd4de; }
+    .you { stroke: #0f9aa0; } .it { stroke: #e4572e; } .quiet { stroke: #7a5cff; } .good { stroke: #1f9d57; } .warn { stroke: #c98a12; }
+    .line { fill: none; stroke-width: 2.2; } .flow { fill: none; stroke-width: 2.4; stroke-dasharray: 8 7; animation: flow 1s linear infinite; }
+    @keyframes flow { to { stroke-dashoffset: -30; } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0 10 5 0 10z" fill="#525b69"/></marker>
+  </defs>
+  <rect class="page" x="1" y="1" width="898" height="290" rx="14"/>
+  <text class="h" x="28" y="40">How to score a visit by hand</text>
+  <text class="b mut" x="28" y="63">Same cases as the scripted tests. You are the patient. The chart is the score sheet.</text>
+  <rect class="card you" x="24" y="88" width="196" height="132" rx="12" stroke-width="2"/>
+  <text class="s m mut" x="40" y="112">1</text>
+  <text class="n youT" x="40" y="136">Connect</text>
+  <text class="s" x="40" y="160">Open /patient</text>
+  <text class="s" x="40" y="179">Keep the chart visible</text>
+  <text class="s m youT" x="40" y="204">/examples for cards</text>
+  <rect class="card quiet" x="244" y="88" width="196" height="132" rx="12" stroke-width="2"/>
+  <text class="s m mut" x="260" y="112">2</text>
+  <text class="n quietT" x="260" y="136">Do the case</text>
+  <text class="s" x="260" y="160">Setup, then one example</text>
+  <text class="s" x="260" y="179">Say it or act it</text>
+  <text class="s m quietT" x="260" y="204">standing order if needed</text>
+  <rect class="card good" x="464" y="88" width="196" height="132" rx="12" stroke-width="2"/>
+  <text class="s m mut" x="480" y="112">3</text>
+  <text class="n goodT" x="480" y="136">Watch the chart</text>
+  <text class="s" x="480" y="160">Which cards, which chain</text>
+  <text class="s" x="480" y="179">Announced aloud = 0</text>
+  <text class="s m goodT" x="480" y="204">copy visit and row</text>
+  <rect class="card it" x="684" y="88" width="192" height="132" rx="12" stroke-width="2"/>
+  <text class="s m mut" x="700" y="112">4</text>
+  <text class="n itT" x="700" y="136">Mark the sheet</text>
+  <text class="s" x="700" y="160">Pass or Fail and notes</text>
+  <text class="s" x="700" y="179">Same line in Loki</text>
+  <text class="s m itT" x="700" y="204">mc55.chain</text>
+  <path class="flow you" d="M220 154H240" marker-end="url(#a)"/>
+  <path class="flow quiet" d="M440 154H460" marker-end="url(#a)"/>
+  <path class="flow good" d="M660 154H680" marker-end="url(#a)"/>
+  <text class="s mut" x="28" y="252">Scripted cases still run with mc55.sh test. Harm stays staff-only. A refresh on /examples keeps Pass / Fail in this browser.</text>
+  <text class="s mut" x="28" y="274">Partial cases need the standing order in minicpm55/prompt.txt, then reconnect.</text>
+</svg>

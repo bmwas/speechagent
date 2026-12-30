@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="332" viewBox="0 0 900 332" role="img" aria-labelledby="t d">
+  <title id="t">One chart card as the score sheet</title>
+  <desc id="d">A pass on the page is the same six steps as a causal chain: you said or showed something, it thought, it called, the tool returned, the model got the result, it said only what the patient should hear. Copy visit and row from Exact text.</desc>
+  <style>
+    text { font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Arial, sans-serif; fill: #171b24; }
+    .m { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; }
+    .h { font-size: 21px; font-weight: 700; } .n { font-size: 16px; font-weight: 600; } .b { font-size: 14.5px; }
+    .s { font-size: 13.5px; } .mut { fill: #525b69; }
+    .youT { fill: #0b7378; } .itT { fill: #b83f1a; } .quietT { fill: #5b3fd6; } .goodT { fill: #157a42; }
+    .page { fill: #f7f9fb; stroke: #dbe1e9; } .panel { fill: #eef1f5; stroke: #cdd4de; } .card { fill: #fff; stroke: #cdd4de; }
+    .you { stroke: #0f9aa0; } .it { stroke: #e4572e; } .quiet { stroke: #7a5cff; } .good { stroke: #1f9d57; }
+    .line { fill: none; stroke-width: 2.2; } .flow { fill: none; stroke-width: 2.4; stroke-dasharray: 8 7; animation: flow 1s linear infinite; }
+    @keyframes flow { to { stroke-dashoffset: -30; } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0 10 5 0 10z" fill="#525b69"/></marker>
+  </defs>
+  <rect class="page" x="1" y="1" width="898" height="330" rx="14"/>
+  <text class="h" x="28" y="40">Score the visit on one chart card</text>
+  <text class="b mut" x="28" y="63">The same six steps as the chain in Loki. Tick each one while you listen.</text>
+  <g>
+  <rect class="card you" x="24" y="90" width="132" height="112" rx="10" stroke-width="2"/>
+  <text class="s m mut" x="36" y="112">came in</text>
+  <text class="n youT" x="36" y="136">You said</text>
+  <text class="s" x="36" y="161">or showed it</text>
+  <text class="s" x="36" y="181">on camera</text>
+  <path d="M156 146H166" class="line" stroke="#525b69" marker-end="url(#a)"/>
+  </g>
+  <g>
+  <rect class="card quiet" x="168" y="90" width="132" height="112" rx="10" stroke-width="2"/>
+  <text class="s m mut" x="180" y="112">silent</text>
+  <text class="n quietT" x="180" y="136">It thought</text>
+  <text class="s" x="180" y="161">a reason, not</text>
+  <text class="s" x="180" y="181">a spoken plan</text>
+  <path d="M300 146H310" class="line" stroke="#525b69" marker-end="url(#a)"/>
+  </g>
+  <g>
+  <rect class="card quiet" x="312" y="90" width="132" height="112" rx="10" stroke-width="2"/>
+  <text class="s m mut" x="324" y="112">call</text>
+  <text class="n quietT" x="324" y="136">It called</text>
+  <text class="s" x="324" y="161">right tool,</text>
+  <text class="s" x="324" y="181">right arguments</text>
+  <path d="M444 146H454" class="line" stroke="#525b69" marker-end="url(#a)"/>
+  </g>
+  <g>
+  <rect class="card good" x="456" y="90" width="132" height="112" rx="10" stroke-width="2"/>
+  <text class="s m mut" x="468" y="112">result</text>
+  <text class="n goodT" x="468" y="136">Tool returned</text>
+  <text class="s" x="468" y="161">ok, empty, or</text>
+  <text class="s" x="468" y="181">unavailable</text>
+  <path d="M588 146H598" class="line" stroke="#525b69" marker-end="url(#a)"/>
+  </g>
+  <g>
+  <rect class="card quiet" x="600" y="90" width="132" height="112" rx="10" stroke-width="2"/>
+  <text class="s m mut" x="612" y="112">in</text>
+  <text class="n quietT" x="612" y="136">Model got it</text>
+  <text class="s" x="612" y="161">next second of</text>
+  <text class="s" x="612" y="181">sound, not later</text>
+  <path d="M732 146H742" class="line" stroke="#525b69" marker-end="url(#a)"/>
+  </g>
+  <g>
+  <rect class="card it" x="744" y="90" width="132" height="112" rx="10" stroke-width="2"/>
+  <text class="s m mut" x="756" y="112">then said</text>
+  <text class="n itT" x="756" y="136">It said</text>
+  <text class="s" x="756" y="161">only what you</text>
+  <text class="s" x="756" y="181">should hear</text>
+  </g>
+  <rect class="panel" x="24" y="222" width="852" height="62" rx="10" stroke-width="1.5"/>
+  <text class="s m quietT" x="40" y="246">Exact text</text>
+  <text class="s" x="134" y="246">visit and row on the card are the Loki keys. Announced aloud must stay 0. A fail is a missing step,</text>
+  <text class="s" x="40" y="268">a spoken tool name, a gap in its speech, or a next sentence that gives the silent work away.</text>
+  <text class="s mut" x="28" y="312">Your words on the chart come from Whisper, a second or two late. The model hears the sound itself.</text>
+</svg>

@@ -436,6 +436,10 @@ class DashboardContractTests(unittest.TestCase):
         self.assertIn('@app.get("/api/logs/export-zip")', routes)
         self.assertIn("loki-debug-{stamp}.ndjson.txt", routes)
         self.assertNotIn("createObjectURL", routes)
+        self.assertIn('id="patient-link"', dash)
+        self.assertIn("/patient", dash)
+        self.assertIn('id="examples-link"', dash)
+        self.assertIn("/examples", dash)
 
     def test_loki_lookback_and_grpc_sizes(self):
         loki = (ROOT / "obs" / "loki.yml").read_text(encoding="utf-8")

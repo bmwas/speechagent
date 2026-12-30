@@ -16,8 +16,6 @@ import SessionLab from "./SessionLab";
 import ToolChart from "./ToolChart";
 import Greenroom, { type Admission } from "./Greenroom";
 import {
-  DEFAULT_VOICE_ID,
-  DEFAULT_QWEN_SPEAKER,
   FALLBACK_VOICES_MINICPM,
   loadStoredVoiceId,
   storeVoiceId,
@@ -173,8 +171,8 @@ export default function App() {
   const [model, setModel] = useState("");
   const [family, setFamily] = useState<VoiceFamily>("minicpm");
   const [voices, setVoices] = useState<VoiceInfo[]>(FALLBACK_VOICES_MINICPM);
-  const [voiceId, setVoiceId] = useState(DEFAULT_VOICE_ID);
-  const [voicesAsked, setVoicesAsked] = useState(false); // until then voiceId may be one this model has not
+  const [voiceId, setVoiceId] = useState("");
+  const [lastVoiceId, setLastVoiceId] = useState("");
   const localRef = useRef<HTMLVideoElement>(null);
   const remoteAudioRef = useRef<HTMLAudioElement>(null);
   const lkRoomRef = useRef<Room | null>(null);
@@ -187,7 +185,6 @@ export default function App() {
   const [signalOk, setSignalOk] = useState(false);
   const [signalDetail, setSignalDetail] = useState("checking browser socket");
   const connectingRef = useRef(false);
-  const autoTriedRef = useRef(false);
   const connectGenRef = useRef(0);
   const insecure = typeof window !== "undefined" && !navigator.mediaDevices?.getUserMedia;
   const httpPage = typeof window !== "undefined" && window.location.protocol === "http:";
@@ -219,17 +216,15 @@ export default function App() {
             setVoices(vj.voices);
             const stored = loadStoredVoiceId(fam);
             const allowed = new Set(vj.voices.map((v) => v.id));
-            const defaultId = fam === "qwen" ? DEFAULT_QWEN_SPEAKER : DEFAULT_VOICE_ID;
-            const next = allowed.has(stored) ? stored : vj.default || defaultId;
-            setVoiceId(next);
-            storeVoiceId(next, fam);
+            setLastVoiceId(allowed.has(stored) ? stored : "");
+            setVoiceId((cur) => (cur && allowed.has(cur) ? cur : ""));
           }
         } catch {
           if (!cancelled) {
-            // Default to MiniCPM fallback
             const stored = loadStoredVoiceId("minicpm");
             const allowed = new Set(FALLBACK_VOICES_MINICPM.map((v) => v.id));
-            setVoiceId(allowed.has(stored) ? stored : DEFAULT_VOICE_ID);
+            setLastVoiceId(allowed.has(stored) ? stored : "");
+            setVoiceId((cur) => (cur && allowed.has(cur) ? cur : ""));
           }
         }
       } catch (err) {
@@ -240,8 +235,6 @@ export default function App() {
             ? `Health check could not reach https://${host}/health (Failed to fetch). Accept the self-signed certificate (Advanced → Proceed), then reload. From a laptop use the GPU LAN IP, not 127.0.0.1.`
             : raw,
         );
-      } finally {
-        if (!cancelled) setVoicesAsked(true);
       }
     })();
     return () => {
@@ -314,6 +307,10 @@ export default function App() {
   };
 
   const connect = useCallback(async () => {
+    if (!voiceId) {
+      setError("Pick a voice first.");
+      return;
+    }
     if (connectingRef.current) return;
     connectingRef.current = true;
     const gen = ++connectGenRef.current;
@@ -396,7 +393,6 @@ export default function App() {
       }
       if (!r.ok || !body.token) {
         if (r.status === 503) {
-          autoTriedRef.current = false;
           setLeftOnPurpose(false);
         }
         throw new Error(body.error || `token HTTP ${r.status}`);
@@ -453,7 +449,6 @@ export default function App() {
         setLkOn(false);
         setState("disconnected");
         setLeftOnPurpose(true);
-        autoTriedRef.current = true;
       });
       nextRoom.on(RoomEvent.TrackSubscribed, (track) => attachRemote(track));
       nextRoom.on(RoomEvent.TrackUnsubscribed, (track) => track.detach());
@@ -519,12 +514,8 @@ export default function App() {
       const signalFail = /signal connection|timed out \(signal\)|websocket/i.test(raw);
       const gesture = name === "NotAllowedError" || /Permission denied|user gesture|The request is not allowed/i.test(raw);
       if (gesture) setNeedGesture(true);
-      if (/greenroom|not ready|not accepting|still loading|stages are still/i.test(raw)) {
-        autoTriedRef.current = false;
-      }
       if (signalFail) {
         setNeedGesture(true);
-        autoTriedRef.current = true;
         setSignalOk(false);
       }
       const msg = isFailedToFetch(raw)
@@ -563,7 +554,6 @@ export default function App() {
     setLkOn(false);
     setPeerConnection(null);
     setLeftOnPurpose(true);
-    autoTriedRef.current = true;
     if (identity) {
       fetch("/api/livekit/leave", {
         method: "POST",
@@ -583,16 +573,11 @@ export default function App() {
 
   const connected = state !== "idle" && state !== "disconnected";
   const voiceLocked = connected; // Includes "connecting" since it's neither "idle" nor "disconnected"
-  const voiceName = voices.find((v) => v.id === voiceId)?.name || "Original";
+  const voiceChosen = Boolean(voiceId);
+  const voiceName = voices.find((v) => v.id === voiceId)?.name;
+  const lastVoiceName = voices.find((v) => v.id === lastVoiceId)?.name;
   const admitted = Boolean(ready?.admit);
   const showGreenroom = !leftOnPurpose && !lkOn;
-
-  useEffect(() => {
-    if (!showGreenroom || !admitted || !signalOk || !voicesAsked || needGesture || insecure || httpPage) return;
-    if (autoTriedRef.current || connectingRef.current || state === "connecting") return;
-    autoTriedRef.current = true;
-    void connect();
-  }, [showGreenroom, admitted, signalOk, voicesAsked, needGesture, insecure, httpPage, state, connect]);
 
   const picker = (
     <VoicePicker
@@ -600,6 +585,7 @@ export default function App() {
       selectedId={voiceId}
       disabled={voiceLocked}
       family={family}
+      lastUsedName={lastVoiceName}
       onSelect={(id) => {
         setVoiceId(id);
         storeVoiceId(id, family);
@@ -611,12 +597,16 @@ export default function App() {
     <div className="shell">
       <div className="patient-layout has-lab">
         <div className="patient-main">
-          <div className="eyebrow">speechagent · livekit · /patient</div>
+          <div className="eyebrow">
+            speechagent · livekit · /patient · <a href="/examples">examples</a>
+          </div>
           <h1>Talk to the agent</h1>
           <p className="muted">
-            Headphones on. The greenroom holds Connect until the model and speech socket are up, then
-            walks you in. Pick a voice while you wait.
-            {model ? ` Model: ${model}.` : ""} Voice: {voiceName}.
+            Headphones on. Pick a voice in the greenroom, then Enter. LiveKit and the agent stay closed
+            until you choose one.
+            {model ? ` Model: ${model}.` : ""}
+            {voiceName ? ` Voice: ${voiceName}.` : ""} Qualitative examples are cards on{" "}
+            <a href="/examples">/examples</a>.
           </p>
           {insecure || httpPage ? (
             <div className="warn">
@@ -631,6 +621,7 @@ export default function App() {
               onClick={() => void connect()}
               disabled={
                 state === "connecting" ||
+                !voiceChosen ||
                 ((!admitted || !signalOk) && !lkOn && !leftOnPurpose)
               }
             >
@@ -669,6 +660,7 @@ export default function App() {
           signalOk={signalOk}
           signalDetail={signalDetail}
           voicePicker={picker}
+          voiceChosen={voiceChosen}
           insecure={insecure || httpPage}
           host={host}
           onEnter={() => void connect()}

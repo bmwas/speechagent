@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="318" viewBox="0 0 900 318" role="img" aria-labelledby="t d">
+  <title id="t">The four sets of qualitative cases</title>
+  <desc id="d">Silent: thinking and calling beside speech. Senses: its own eyes and ears. Mind: silent scoring of counts, recall and contradictions. Desk: everyday visit moments, most of them ones SophonV2 got wrong.</desc>
+  <style>
+    text { font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Arial, sans-serif; fill: #171b24; }
+    .m { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; }
+    .h { font-size: 21px; font-weight: 700; } .n { font-size: 16px; font-weight: 600; }
+    .s { font-size: 13.5px; } .mut { fill: #525b69; }
+    .youT { fill: #0b7378; } .itT { fill: #b83f1a; } .quietT { fill: #5b3fd6; } .goodT { fill: #157a42; } .warnT { fill: #8a5d05; }
+    .page { fill: #f7f9fb; stroke: #dbe1e9; } .card { fill: #fff; stroke: #cdd4de; }
+    .you { stroke: #0f9aa0; } .it { stroke: #e4572e; } .quiet { stroke: #7a5cff; } .good { stroke: #1f9d57; } .warn { stroke: #c98a12; }
+    .flow { fill: none; stroke-width: 2.4; stroke-dasharray: 8 7; animation: flow 1s linear infinite; }
+    @keyframes flow { to { stroke-dashoffset: -30; } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  </style>
+  <rect class="page" x="1" y="1" width="898" height="316" rx="14"/>
+  <text class="h" x="28" y="40">Four sets, forty-nine cases</text>
+  <text class="s mut" x="28" y="63">Each example on /examples is a card. Filter by set, or by live page vs scripted.</text>
+  <rect class="card quiet" x="24" y="88" width="206" height="168" rx="12" stroke-width="2"/>
+  <text class="n quietT" x="40" y="116">silent</text>
+  <text class="s m mut" x="40" y="136">8 cases</text>
+  <text class="s" x="40" y="162">Think and call while it</text>
+  <text class="s" x="40" y="181">talks, while you talk,</text>
+  <text class="s" x="40" y="200">and while nobody talks.</text>
+  <text class="s mut" x="40" y="228">Any announcement fails.</text>
+  <rect class="card you" x="240" y="88" width="206" height="168" rx="12" stroke-width="2"/>
+  <text class="n youT" x="256" y="116">senses</text>
+  <text class="s m mut" x="256" y="136">12 cases</text>
+  <text class="s" x="256" y="162">Gestures, faces, things</text>
+  <text class="s" x="256" y="181">held up, writing, a ring.</text>
+  <text class="s" x="256" y="200">Its own eyes and ears.</text>
+  <text class="s mut" x="256" y="228">Do not ask a colleague.</text>
+  <rect class="card good" x="456" y="88" width="206" height="168" rx="12" stroke-width="2"/>
+  <text class="n goodT" x="472" y="116">mind</text>
+  <text class="s m mut" x="472" y="136">8 cases</text>
+  <text class="s" x="472" y="162">Counts, remembered words,</text>
+  <text class="s" x="472" y="181">the date, two stories,</text>
+  <text class="s" x="472" y="200">a topic kept for later.</text>
+  <text class="s mut" x="472" y="228">Score silently. Never correct.</text>
+  <rect class="card it" x="672" y="88" width="204" height="168" rx="12" stroke-width="2"/>
+  <text class="n itT" x="688" y="116">desk</text>
+  <text class="s m mut" x="688" y="136">21 cases</text>
+  <text class="s" x="688" y="162">Time, screen, recall,</text>
+  <text class="s" x="688" y="181">a raised hand, harm.</text>
+  <text class="s" x="688" y="200">Everyday visit moments.</text>
+  <text class="s mut" x="688" y="228">Mostly SophonV2 misses.</text>
+  <text class="s mut" x="28" y="292">Live page: speak or act it. Partial: add the standing order, reconnect. Scripted: score mc55.sh test on the chart and in Loki.</text>
+</svg>

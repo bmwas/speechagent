@@ -84,8 +84,14 @@ In a live visit no colleague stands behind `request_specialist` and `check_visib
 
 ### Watch it on the page
 
-Connect and look at the **tool chart** under the status strip. "Announced aloud" has to stay 0. The chart is for testing; a patient should
-not see it.
+Pick a voice in the greenroom, then Enter. LiveKit and the agent stay closed until you choose one. Then look at the **tool chart** under
+the status strip. "Announced aloud" has to stay 0. The chart is for testing; a patient should not see it. Qualitative examples for every
+case are cards on `/examples` (one card per spoken or acted line). Score Pass / Fail there, and copy `visit` and `row` from the chart
+card's Exact text. The admin hub (`:3390`) links log downloads, `/patient`, and `/examples`.
+
+![How to score a visit by hand](diagrams/hand-test-loop.svg)
+
+![One chart card as the score sheet](diagrams/chart-score.svg)
 
 - **Time line**: your voice, its voice, its thoughts, and a bar for every call: hatched while the call is written, filled while the tool runs.
   Arrows show the chain of the newest call. Tap any bar to see the chain of that one.
@@ -138,7 +144,8 @@ are also on the card under "Exact text". Those lines go through the async `SA_TR
 ### The 49 cases
 
 [MINICPM55_CASES.md](MINICPM55_CASES.md) describes each one: what the patient says and shows, what the tools answer, what passes, what fails,
-and how to do the same thing by hand.
+and how to do the same thing by hand. It has a [tracking sheet](MINICPM55_CASES.md#tracking-sheet) and several examples per case. The same
+examples are cards on `/examples`.
 
 | Set | Cases | About |
 | --- | --- | --- |
@@ -146,6 +153,8 @@ and how to do the same thing by hand.
 | `senses` | 12 | gestures, faces, things held up, writing, a drawn clock, a second person, how a voice sounds, a phone ringing |
 | `mind` | 8 | serial sevens, remembered words, the date, two stories that do not fit, loose links, a corrected answer, a topic kept for later |
 | `desk` | 21 | everyday moments of a visit, most of them ones SophonV2 got wrong |
+
+![The four sets](diagrams/four-sets.svg)
 
 ![How a scripted test runs](diagrams/test-loop.svg)
 
