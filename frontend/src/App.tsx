@@ -170,6 +170,7 @@ async function acquireLocalTracks(): Promise<LocalTrack[]> {
 
 export default function App() {
   const [error, setError] = useState<string | null>(null);
+  const [voiceStatus, setVoiceStatus] = useState<string | null>(null);
   const [state, setState] = useState("idle");
   const [lkOn, setLkOn] = useState(false);
   const [model, setModel] = useState("");
@@ -191,6 +192,8 @@ export default function App() {
   const [signalDetail, setSignalDetail] = useState("checking browser socket");
   const connectingRef = useRef(false);
   const connectGenRef = useRef(0);
+  const voiceLoadGenRef = useRef(0);
+  const lastReadyLogRef = useRef("");
   const insecure = typeof window !== "undefined" && !navigator.mediaDevices?.getUserMedia;
   const httpPage = typeof window !== "undefined" && window.location.protocol === "http:";
   const host = typeof window !== "undefined" ? window.location.host : "host";
@@ -268,6 +271,13 @@ export default function App() {
         setReady(j);
         if (j.model) setModel(j.model);
         if (j.family === "qwen" || j.family === "minicpm") setFamily(j.family);
+        // #region agent log
+        const readyKey = `${j.admit}|${j.phase}|${j.voice}|${j.model_backend}`;
+        if (readyKey !== lastReadyLogRef.current) {
+          lastReadyLogRef.current = readyKey;
+          fetch("http://127.0.0.1:7859/ingest/c2ccdf04-f488-4a28-ad63-9abfd2818982",{method:"POST",headers:{"Content-Type":"application/json","X-Debug-Session-Id":"728e1c"},body:JSON.stringify({sessionId:"728e1c",hypothesisId:"C",location:"App.tsx:ready",message:"ready snapshot",data:{admit:j.admit,phase:j.phase,voice:j.voice,backend:j.model_backend,message:j.message},timestamp:Date.now()})}).catch(()=>{});
+        }
+        // #endregion
       } catch {
         /* keep last snapshot */
       }
@@ -324,6 +334,45 @@ export default function App() {
     }
   };
 
+  const loadVoice = useCallback(async (id: string) => {
+    const gen = ++voiceLoadGenRef.current;
+    const name = voices.find((v) => v.id === id)?.name || id;
+    setError(null);
+    if (ready?.model_backend && ready.model_backend !== "minicpm55") {
+      setVoiceStatus(null);
+      return;
+    }
+    setVoiceStatus(`Loading ${name}. One voice is loaded at a time. Enter unlocks when the engine is ready.`);
+    // #region agent log
+    fetch("http://127.0.0.1:7859/ingest/c2ccdf04-f488-4a28-ad63-9abfd2818982",{method:"POST",headers:{"Content-Type":"application/json","X-Debug-Session-Id":"728e1c"},body:JSON.stringify({sessionId:"728e1c",hypothesisId:"A",location:"App.tsx:loadVoice",message:"voice selected, starting load",data:{voice:id,loaded:ready?.voice,admit:ready?.admit,backend:ready?.model_backend},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
+    try {
+      const r = await fetch(`/api/voices/load?voice=${encodeURIComponent(id)}`, {
+        method: "POST",
+        signal: AbortSignal.timeout(8000),
+      });
+      const body = (await r.json()) as { ok?: boolean; loading?: boolean; message?: string; error?: string; voice?: string };
+      if (gen !== voiceLoadGenRef.current) return;
+      // #region agent log
+      fetch("http://127.0.0.1:7859/ingest/c2ccdf04-f488-4a28-ad63-9abfd2818982",{method:"POST",headers:{"Content-Type":"application/json","X-Debug-Session-Id":"728e1c"},body:JSON.stringify({sessionId:"728e1c",hypothesisId:"A",location:"App.tsx:loadVoice",message:"voice load response",data:{http:r.status,ok:body.ok,loading:body.loading,voice:body.voice,error:body.error,message:body.message},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
+      if (!r.ok || body.ok === false) {
+        setVoiceStatus(null);
+        setError(body.error || `voice load HTTP ${r.status}`);
+        return;
+      }
+      if (body.loading) {
+        setVoiceStatus(body.message || `Loading ${name}. Enter unlocks when the engine is ready.`);
+        return;
+      }
+      setVoiceStatus(null);
+    } catch (err) {
+      if (gen !== voiceLoadGenRef.current) return;
+      setVoiceStatus(null);
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [voices, ready]);
+
   const connect = useCallback(async () => {
     if (!voiceId) {
       setError("Pick a voice first.");
@@ -357,6 +406,12 @@ export default function App() {
     }
     if (ready && !ready.admit) {
       setError(ready.message || "Engine is not ready. Stay in the greenroom.");
+      if (mine()) connectingRef.current = false;
+      return;
+    }
+    if (ready?.model_backend === "minicpm55" && typeof ready.voice === "string" && ready.voice !== voiceId) {
+      setVoiceStatus(`Loading ${voices.find((v) => v.id === voiceId)?.name || voiceId}. Enter unlocks when the engine is ready.`);
+      setError(null);
       if (mine()) connectingRef.current = false;
       return;
     }
@@ -399,6 +454,8 @@ export default function App() {
         error?: string;
         model?: string;
         voice_id?: string;
+        loading?: boolean;
+        phase?: string;
       } = {};
       try {
         body = (await r.json()) as typeof body;
@@ -412,6 +469,25 @@ export default function App() {
       if (!r.ok || !body.token) {
         if (r.status === 503) {
           setLeftOnPurpose(false);
+        }
+        const loadingHold =
+          Boolean(body.loading) ||
+          (r.status === 503 && body.phase === "waiting_model" && /Loading the voice/.test(body.error || ""));
+        // #region agent log
+        fetch("http://127.0.0.1:7859/ingest/c2ccdf04-f488-4a28-ad63-9abfd2818982",{method:"POST",headers:{"Content-Type":"application/json","X-Debug-Session-Id":"728e1c"},body:JSON.stringify({sessionId:"728e1c",hypothesisId:"B",location:"App.tsx:connect",message:"token response",data:{http:r.status,loading:body.loading,phase:body.phase,loadingHold,error:body.error,hasToken:Boolean(body.token)},timestamp:Date.now()})}).catch(()=>{});
+        // #endregion
+        if (loadingHold) {
+          for (const t of localTracks) {
+            try {
+              t.stop();
+            } catch {
+              /* ignore */
+            }
+          }
+          setVoiceStatus(body.error || "Loading the selected voice. Enter unlocks when the engine is ready.");
+          setError(null);
+          setState("idle");
+          return;
         }
         throw new Error(body.error || `token HTTP ${r.status}`);
       }
@@ -518,6 +594,7 @@ export default function App() {
       setLkOn(true);
       setNeedGesture(false);
       setError(null);
+      setVoiceStatus(null);
     } catch (err) {
       for (const t of localTracks) {
         try {
@@ -562,7 +639,7 @@ export default function App() {
     } finally {
       if (mine()) connectingRef.current = false;
     }
-  }, [insecure, voiceId, family, ready]);
+  }, [insecure, voiceId, family, ready, voices]);
 
   const disconnect = useCallback(async () => {
     const lk = lkRoomRef.current;
@@ -595,7 +672,27 @@ export default function App() {
   const voiceName = voices.find((v) => v.id === voiceId)?.name;
   const lastVoiceName = voices.find((v) => v.id === lastVoiceId)?.name;
   const admitted = Boolean(ready?.admit);
+  const v55 = ready?.model_backend === "minicpm55";
+  const knowsLoadedVoice = typeof ready?.voice === "string";
+  const voiceLoaded = !voiceChosen
+    ? false
+    : !v55 || !knowsLoadedVoice
+      ? admitted
+      : Boolean(admitted && ready?.voice === voiceId);
   const showGreenroom = !leftOnPurpose && !lkOn;
+
+  useEffect(() => {
+    if (!voiceChosen || !v55) return;
+    if (voiceLoaded) {
+      setVoiceStatus(null);
+      return;
+    }
+    setVoiceStatus(
+      (cur) =>
+        cur ||
+        `Loading ${voiceName || voiceId}. One voice is loaded at a time. Enter unlocks when the engine is ready.`,
+    );
+  }, [voiceChosen, voiceLoaded, v55, voiceName, voiceId]);
 
   const picker = (
     <VoicePicker
@@ -607,6 +704,8 @@ export default function App() {
       onSelect={(id) => {
         setVoiceId(id);
         storeVoiceId(id, family);
+        setError(null);
+        void loadVoice(id);
       }}
     />
   );
@@ -646,7 +745,7 @@ export default function App() {
               disabled={
                 state === "connecting" ||
                 !voiceChosen ||
-                ((!admitted || !signalOk) && !lkOn && !leftOnPurpose)
+                ((!admitted || !signalOk || !voiceLoaded) && !lkOn && !leftOnPurpose)
               }
             >
               {connected ? "Reconnect" : "Connect"}
@@ -658,6 +757,7 @@ export default function App() {
           </div>
           <FloorMetrics connected={lkOn} room={ROOM} />
           <ToolChart connected={lkOn} room={ROOM} camera={localRef} focus={focus} />
+          {voiceStatus && !error && !lkOn ? <p className="muted">{voiceStatus}</p> : null}
           {error && !lkOn ? <p className="muted">error: {error}</p> : null}
           <div className="previews">
             <div className="tile">
@@ -679,12 +779,15 @@ export default function App() {
         <Greenroom
           ready={ready}
           error={error}
+          status={voiceStatus}
           connecting={state === "connecting" || connectingRef.current}
           needGesture={needGesture}
           signalOk={signalOk}
           signalDetail={signalDetail}
           voicePicker={picker}
           voiceChosen={voiceChosen}
+          voiceLoaded={voiceLoaded}
+          voiceName={voiceName}
           insecure={insecure || httpPage}
           host={host}
           onEnter={() => void connect()}

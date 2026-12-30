@@ -192,7 +192,7 @@ python3 scripts/native_probe.py --wav /path/to/16k_mono.wav --url http://127.0.0
 
 **Qwen3-Omni-30B-A3B** has built-in speakers: `Chelsie` (female) and `Ethan` (male). Set `QWEN_SPEAKER`. No reference WAV. (The `/v1/video/chat/stream` `session.config` has no speaker field in this build, so `QWEN_SPEAKER` is logged by the agent; `Chelsie` is the model default.)
 
-**MiniCPM-o 5.5** uses the seven SophonV2 recordings (`prentiss`, `topeka`, `eyre`, `lyra`, `clara`, `lawton`, `maddux`) plus the model's bundled voice. `scripts/mc55.sh setup` copies them from msestream and checks hashes; `scripts/mc55.sh voices` builds `prompt_cache.gguf`. On `/patient`, pick a voice then Enter — the room does not open until then. Or set the loaded voice with `scripts/mc55.sh voice NAME`. One voice is loaded at a time.
+**MiniCPM-o 5.5** uses the seven SophonV2 recordings (`prentiss`, `topeka`, `eyre`, `lyra`, `clara`, `lawton`, `maddux`) plus the model's bundled voice. `scripts/mc55.sh setup` copies them from msestream and checks hashes; `scripts/mc55.sh voices` builds `prompt_cache.gguf`. On `/patient`, pick a voice then Enter — the room does not open until then. If that voice is not the one already loaded, the greenroom shows a loading status and Enter stays locked until the engine is ready. Or set the loaded voice with `scripts/mc55.sh voice NAME`. One voice is loaded at a time.
 
 ## How conversation stays real-time
 

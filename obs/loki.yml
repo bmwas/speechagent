@@ -53,10 +53,12 @@ limits_config:
 
 compactor:
   working_directory: /loki/compactor
-  compaction_interval: 5m
+  compaction_interval: 30s
   retention_enabled: true
   retention_delete_delay: 10m
   delete_request_store: filesystem
+  # Default is 24h. The admin purge button would then sit idle a day.
+  delete_request_cancel_period: 0s
 
 analytics:
   reporting_enabled: false

@@ -1,4 +1,4 @@
-"""Admin UI: download every retained Loki line as .ndjson.txt."""
+"""Admin UI: download every retained Loki line as .ndjson.txt, or purge them all."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from typing import Dict, Iterator
 
 import httpx
 from fastapi import FastAPI
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from loki_export import (
@@ -22,6 +22,7 @@ from loki_export import (
     encode_export_line,
     export_completeness_record,
     httpx_loki_fetch,
+    httpx_loki_purge,
     iter_loki_export_records,
     write_export_zip,
 )
@@ -199,3 +200,38 @@ def api_logs_export_zip() -> FileResponse:
         background=BackgroundTask(_unlink, path),
         headers={"Cache-Control": "no-store"},
     )
+
+
+@app.post("/api/logs/purge")
+def api_logs_purge() -> JSONResponse:
+    """Delete every Loki line the export would download. All of them."""
+    end_s = int(time.time())
+    start_s = max(0, end_s - LOKI_EXPORT_LOOKBACK_NS // 1_000_000_000)
+    if start_s >= end_s:
+        start_s = max(0, end_s - 1)
+    _sa_trace("admin.purge.loki", phase="start", start_s=start_s, end_s=end_s)
+    LOG.info("loki purge start start_s=%s end_s=%s", start_s, end_s)
+    client = httpx.Client(timeout=30.0)
+    try:
+        info, err = httpx_loki_purge(_LOKI_URL, start_s=start_s, end_s=end_s, client=client)
+    finally:
+        try:
+            client.close()
+        except Exception:
+            pass
+    if err:
+        LOG.warning("loki purge fail %s", err)
+        _sa_trace("admin.purge.loki", phase="finish", ok=0, error=err)
+        return JSONResponse({"ok": False, "error": err}, status_code=502)
+    assert info is not None
+    LOG.info("loki purge ok query=%s start_s=%s end_s=%s", info.get("query"), info.get("start_s"), info.get("end_s"))
+    _sa_trace(
+        "admin.purge.loki",
+        phase="finish",
+        ok=1,
+        query=str(info.get("query") or ""),
+        start_s=int(info.get("start_s") or 0),
+        end_s=int(info.get("end_s") or 0),
+        status=int(info.get("status") or 0),
+    )
+    return JSONResponse({"ok": True, **info}, headers={"Cache-Control": "no-store"})

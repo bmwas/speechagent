@@ -456,3 +456,65 @@ def httpx_loki_fetch(
                     pass
 
     return fetch
+
+
+_LOKI_ORG = {"X-Scope-OrgID": "fake"}
+
+
+def httpx_loki_purge(
+    loki_url: str,
+    *,
+    query: str = LOKI_EXPORT_QUERY,
+    start_s: int,
+    end_s: int,
+    timeout: float = 30.0,
+    client: Any = None,
+) -> Tuple[Optional[dict], Optional[str]]:
+    """POST /loki/api/v1/delete for every stream the export would download.
+
+    start_s and end_s are Unix seconds (exactly 10 digits). 204 is success.
+    A best-effort /flush first so in-memory lines are on disk for the delete.
+    """
+
+    start_param = str(int(start_s))
+    end_param = str(int(end_s))
+    if len(start_param) != 10 or len(end_param) != 10:
+        return None, "start and end must be unix seconds"
+    if int(start_param) >= int(end_param):
+        return None, "start must be before end"
+    close = False
+    http = client
+    if http is None:
+        import httpx
+
+        http = httpx.Client(timeout=timeout)
+        close = True
+    base = loki_url.rstrip("/")
+    try:
+        try:
+            http.post(f"{base}/flush", headers=_LOKI_ORG)
+        except Exception:
+            pass
+        resp = http.post(
+            f"{base}/loki/api/v1/delete",
+            params={"query": query, "start": start_param, "end": end_param},
+            headers=_LOKI_ORG,
+        )
+    except Exception as exc:
+        name = type(exc).__name__
+        detail = str(exc).strip()
+        return None, f"loki: {name}: {detail}" if detail else f"loki: {name}"
+    finally:
+        if close:
+            try:
+                http.close()
+            except Exception:
+                pass
+    if resp.status_code not in (204, 200):
+        return None, f"loki {resp.status_code}: {(resp.text or '')[:160]}"
+    return {
+        "query": query,
+        "start_s": int(start_param),
+        "end_s": int(end_param),
+        "status": resp.status_code,
+    }, None

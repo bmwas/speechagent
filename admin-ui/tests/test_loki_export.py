@@ -429,11 +429,20 @@ class DashboardContractTests(unittest.TestCase):
         self.assertIn("9.99 MB", dash)
         self.assertLess(dash.index('id="export-loki-btn"'), dash.index('id="export-loki-split-btn"'))
         self.assertIn('href="/api/logs/export-zip"', dash)
+        self.assertIn('id="purge-loki-btn"', dash)
+        self.assertIn("Purge all Loki logs", dash)
+        self.assertIn("deletes every one of those lines", dash)
+        self.assertIn("within a minute or two", dash)
+        self.assertLess(dash.index('id="export-loki-split-btn"'), dash.index('id="purge-loki-btn"'))
+        self.assertNotIn('href="/api/logs/purge"', dash)
+        self.assertIn('method: "POST"', dash)
+        self.assertIn("cannot be undone", dash)
         self.assertNotIn("createObjectURL", dash)
         self.assertNotIn("/api/logs/export-split", dash)
         self.assertNotIn("/api/logs/export-split", routes)
         self.assertIn('@app.get("/api/logs/export")', routes)
         self.assertIn('@app.get("/api/logs/export-zip")', routes)
+        self.assertIn('@app.post("/api/logs/purge")', routes)
         self.assertIn("loki-debug-{stamp}.ndjson.txt", routes)
         self.assertNotIn("createObjectURL", routes)
         self.assertIn('id="patient-link"', dash)
@@ -451,12 +460,77 @@ class DashboardContractTests(unittest.TestCase):
         self.assertIn("max_query_lookback: 24h", loki)
         self.assertIn("grpc_server_max_recv_msg_size: 67108864", loki)
         self.assertIn("grpc_server_max_send_msg_size: 67108864", loki)
+        self.assertIn("deletion_mode: filter-and-delete", loki)
+        self.assertIn("delete_request_cancel_period: 0s", loki)
+        self.assertIn("compaction_interval: 30s", loki)
 
     def test_compose_publishes_admin_ui(self):
         compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
         self.assertIn("admin-ui:", compose)
         self.assertIn("${ADMIN_PORT:-3390}:8090", compose)
         self.assertIn("LOKI_URL: ${LOKI_URL:-http://loki:3100}", compose)
+
+
+class PurgeTests(unittest.TestCase):
+    def test_purge_posts_unix_seconds_and_the_export_query(self):
+        class Fake:
+            def __init__(self) -> None:
+                self.calls = []
+
+            def post(self, url, params=None, headers=None):
+                self.calls.append({"url": url, "params": params, "headers": headers})
+
+                class R:
+                    status_code = 204
+                    text = ""
+
+                return R()
+
+        fake = Fake()
+        info, err = exp.httpx_loki_purge(
+            "http://loki:3100", start_s=1730000000, end_s=1730003600, client=fake
+        )
+        self.assertIsNone(err)
+        self.assertEqual(info["query"], '{compose_project="speechagent"}')
+        self.assertEqual(info["start_s"], 1730000000)
+        self.assertEqual(info["end_s"], 1730003600)
+        self.assertEqual(info["status"], 204)
+        self.assertEqual(len(fake.calls), 2)
+        self.assertTrue(fake.calls[0]["url"].endswith("/flush"))
+        delete = fake.calls[1]
+        self.assertTrue(delete["url"].endswith("/loki/api/v1/delete"))
+        self.assertEqual(delete["params"]["query"], '{compose_project="speechagent"}')
+        self.assertEqual(delete["params"]["start"], "1730000000")
+        self.assertEqual(delete["params"]["end"], "1730003600")
+        self.assertEqual(len(delete["params"]["start"]), 10)
+        self.assertEqual(len(delete["params"]["end"]), 10)
+        self.assertEqual(delete["headers"]["X-Scope-OrgID"], "fake")
+
+    def test_purge_rejects_nanoseconds(self):
+        class Fake:
+            def post(self, url, params=None, headers=None):
+                raise AssertionError("must not call Loki")
+
+        info, err = exp.httpx_loki_purge(
+            "http://loki:3100", start_s=1730000000000000000, end_s=1730003600000000000, client=Fake()
+        )
+        self.assertIsNone(info)
+        self.assertIn("unix seconds", err)
+
+    def test_purge_reports_loki_error(self):
+        class Fake:
+            def post(self, url, params=None, headers=None):
+                class R:
+                    status_code = 400
+                    text = "start time not set"
+
+                return R()
+
+        info, err = exp.httpx_loki_purge(
+            "http://loki:3100", start_s=1730000000, end_s=1730003600, client=Fake()
+        )
+        self.assertIsNone(info)
+        self.assertIn("loki 400", err)
 
 
 if __name__ == "__main__":

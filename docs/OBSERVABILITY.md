@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Experiments](EXPERIMENTS.md) · [MiniCPM-o 5.5](MINICPM55.md) · [Other models](BACKENDS.md) · [Operations](OPERATIONS.md) · **Logs** · [Development](DEVELOPMENT.md)
 
-**Stopping the stack deletes every log.** Loki keeps 24 hours. Download first: `http://<MSE_LAN_IP>:3390`, **Export all Loki logs**, or the split zip with parts of 9.99 MB. Grafana itself shows at most 5000 lines.
+**Stopping the stack deletes every log.** Loki keeps 24 hours. Download first: `http://<MSE_LAN_IP>:3390`, **Export all Loki logs**, or the split zip with parts of 9.99 MB. **Purge all Loki logs** on that page deletes every line still in Loki; Grafana is then empty. Grafana itself shows at most 5000 lines.
 
 ![What runs where](diagrams/architecture.svg)
 
@@ -107,7 +107,7 @@ Mostly of use when sound is broken.
 
 | About | Events |
 |---|---|
-| The export page | `admin.export.loki`, `admin.export.loki.zip` |
+| The export page | `admin.export.loki`, `admin.export.loki.zip`, `admin.purge.loki` |
 | audio | `audio.chunk` |
 | MiniCPM-o 4.5 on vLLM: socket, turns, messages | `duplex.audio_done`, `duplex.audio_drop`, `duplex.bad_audio_b64`, `duplex.bad_json`, `duplex.binary_frame`, `duplex.commit_skip`, `duplex.committed`, `duplex.context_overflow`, `duplex.dead_session`, `duplex.delta_timing`, `duplex.event`, `duplex.heartbeat`, `duplex.mic_drop`, `duplex.rate_limits`, `duplex.reconnect`, `duplex.reconnect_request`, `duplex.reconnected`, `duplex.response_created`, `duplex.response_done`, `duplex.session_ready`, `duplex.session_update`, `duplex.stall_cancel`, `duplex.text_delta`, `duplex.turn_decision`, `duplex.ws_connected`, `duplex.ws_retry`, `duplex.ws_rx`, `duplex.ws_tx` |
 | A failure, with the traceback | `error.audio_loop`, `error.bot_connect`, `error.brain`, `error.duplex`, `error.duplex_cancel`, `error.duplex_reconnect`, `error.duplex_ws`, `error.livekit_down`, `error.model_down`, `error.native_read`, `error.native_reconnect`, `error.playback`, `error.playout_clock`, `error.qwen`, `error.qwen_query`, `error.qwen_reconnect`, `error.qwen_ws`, `error.qwen_ws_connect_failed`, `error.stream_health`, `error.token`, `error.video_loop` |
@@ -123,7 +123,7 @@ Mostly of use when sound is broken.
 | Microphone or camera muted | `track.muted`, `track.unmuted` |
 | Speaker queue emptied after an interruption | `turn.source_queue_clear` |
 | The voice detector | `vad.energy_assist`, `vad.frame`, `vad.stats` |
-| Voice chosen, refused, or not valid | `voice.accepted`, `voice.conflict`, `voice.validate_fail` |
+| Voice chosen, refused, not valid, or still loading | `voice.accepted`, `voice.conflict`, `voice.validate_fail`, `voice.load` |
 
 ## How much is logged
 

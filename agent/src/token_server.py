@@ -303,6 +303,7 @@ async def admission_status(room_id: str = "default") -> dict[str, Any]:
     stream_ok = False
     model_detail = ""
     stream_detail = ""
+    engine_voice = ""
 
     if backend == "native":
         native = await probe_native_worker()
@@ -318,7 +319,8 @@ async def admission_status(room_id: str = "default") -> dict[str, Any]:
         models_ok = bool(v55.get("ready"))
         model_detail = f"{v55.get('phase', '')} {v55.get('detail', '')}".strip()
         stream_ok = models_ok or engine_ready
-        stream_detail = f"{v55.get('mode', '')} mode, voice {v55.get('voice', '')}" if models_ok else model_detail
+        engine_voice = str(v55.get("voice") or "")
+        stream_detail = f"{v55.get('mode', '')} mode, voice {engine_voice}" if models_ok else model_detail
     else:
         probe = await probe_model_server()
         model_tcp = bool(probe.get("tcp_ok"))
@@ -372,6 +374,7 @@ async def admission_status(room_id: str = "default") -> dict[str, Any]:
         "model_backend": backend,
         "family": family,
         "room": room_id,
+        "voice": engine_voice,
     }
     _ready_cache = (now, snap)
     return dict(snap)
@@ -409,10 +412,80 @@ async def api_voices():
         }
 
 
+@app.post("/api/voices/load")
+async def api_voices_load(request: Request):
+    """Start a 5.5 voice reload without opening the room. Other backends ignore this."""
+    if not _is_v55():
+        return {"ok": True, "loading": False}
+    try:
+        voice_id = voices55.resolve(request.query_params.get("voice")).id
+    except voices55.Voice55NotFound as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    running = next((b for b in _bots.values() if getattr(b, "_running", False)), None)
+    if running is not None:
+        active = str(getattr(running, "voice_id", "") or "")
+        _dbg("E", "token_server.py:api_voices_load", "load while bot running", {"wanted": voice_id, "active": active})
+        if active and active != voice_id:
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "error": (
+                        f"Voice '{active}' is already speaking in this room. "
+                        "Disconnect first, then pick a new voice and Connect again."
+                    ),
+                    "voice_id": active,
+                    "requested": voice_id,
+                },
+                status_code=409,
+            )
+        return {"ok": True, "loading": False, "voice": active or voice_id}
+    held = await _voice55_hold(voice_id)
+    _dbg("A", "token_server.py:api_voices_load", "voice load requested", {"wanted": voice_id, "held": held})
+    if held is None:
+        return {"ok": True, "loading": False, "voice": voice_id}
+    if held.startswith("Could not switch voice"):
+        return JSONResponse({"ok": False, "error": held, "voice": voice_id}, status_code=503)
+    trace_stream("speech", "voice.load", voice_id=voice_id, message=held)
+    return {"ok": True, "loading": True, "voice": voice_id, "message": held, "phase": "waiting_model"}
+
+
+def _voice55_loading_message(voice_id: str) -> str:
+    return f"Loading the voice '{voice_id}'. Enter unlocks when the engine is ready."
+
+
+def _dbg(hypothesis_id: str, location: str, message: str, data: dict[str, Any]) -> None:
+    # #region agent log
+    try:
+        payload = {
+            "sessionId": "728e1c",
+            "hypothesisId": hypothesis_id,
+            "location": location,
+            "message": message,
+            "data": data,
+            "timestamp": int(time.time() * 1000),
+        }
+        with open("/home/benson/Downloads/speechagent/.cursor/debug-728e1c.log", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(payload, default=str) + "\n")
+    except Exception:
+        pass
+    # #endregion
+
+
 async def _voice55_hold(voice_id: str) -> str | None:
     """5.5 loads one voice at start. Ask the engine for this one; None means it is already loaded."""
     global _ready_cache
     health = await engine_health()
+    _dbg(
+        "C",
+        "token_server.py:_voice55_hold",
+        "voice hold check",
+        {
+            "wanted": voice_id,
+            "ready": bool(health.get("ready")),
+            "loaded": health.get("voice"),
+            "phase": health.get("phase"),
+        },
+    )
     if health.get("ready") and health.get("voice") == voice_id:
         return None
     try:
@@ -420,7 +493,7 @@ async def _voice55_hold(voice_id: str) -> str | None:
     except Exception as exc:
         return f"Could not switch voice: {str(exc)[:120]}"
     _ready_cache = None
-    return f"Loading the voice '{voice_id}'. This takes a minute or two; click Enter again when the engine is ready."
+    return _voice55_loading_message(voice_id)
 
 
 @app.post("/api/livekit/token")
@@ -508,7 +581,11 @@ async def livekit_token(request: Request):
         held = await _voice55_hold(voice_id)
         if held is not None:
             trace_stream("speech", "greenroom.hold", room=room_id, phase="waiting_model", message=held)
-            return JSONResponse({"ok": False, "error": held, "phase": "waiting_model"}, status_code=503)
+            loading = not held.startswith("Could not switch voice")
+            return JSONResponse(
+                {"ok": False, "error": held, "phase": "waiting_model", "loading": loading, "voice": voice_id},
+                status_code=503,
+            )
     try:
         token = token_for_user(room_id, identity, name=role)
     except Exception as exc:

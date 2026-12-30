@@ -647,7 +647,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     async def test_greenroom_holds_until_the_model_is_loaded(self) -> None:
         self.assertEqual((await self.ready({"reachable": False}))["phase"], "waiting_model")
         self.assertFalse((await self.ready({"reachable": True, "ready": False, "phase": "loading"}))["admit"])
-        self.assertTrue((await self.ready({"reachable": True, "ready": True, "voice": "prentiss", "mode": "tools"}))["admit"])
+        ready = await self.ready({"reachable": True, "ready": True, "voice": "prentiss", "mode": "tools"})
+        self.assertTrue(ready["admit"])
+        self.assertEqual(ready["voice"], "prentiss")
 
     async def test_other_voice_reloads_and_holds(self) -> None:
         conf = AsyncMock(return_value={})
@@ -657,6 +659,39 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             conf.assert_not_awaited()
             self.assertIn("lawton", await self.ts._voice55_hold("lawton"))
             conf.assert_awaited_once_with(voice="lawton")
+
+    async def test_voice_load_starts_without_opening_the_room(self) -> None:
+        from fastapi import Request
+
+        conf = AsyncMock(return_value={})
+        health = AsyncMock(return_value={"ready": True, "voice": "prentiss"})
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/voices/load",
+            "raw_path": b"/api/voices/load",
+            "query_string": b"voice=lawton",
+            "headers": [],
+            "client": ("127.0.0.1", 9),
+            "server": ("test", 80),
+        }
+        with patch.object(self.ts, "engine_health", new=health), patch.object(self.ts, "engine_configure", new=conf):
+            body = await self.ts.api_voices_load(Request(scope))
+        self.assertTrue(body["ok"])
+        self.assertTrue(body["loading"])
+        self.assertEqual(body["voice"], "lawton")
+        self.assertIn("lawton", body["message"])
+        conf.assert_awaited_once_with(voice="lawton")
+        self.assertFalse(self.ts._bots)
+
+        scope["query_string"] = b"voice=prentiss"
+        health_ready = AsyncMock(return_value={"ready": True, "voice": "prentiss"})
+        with patch.object(self.ts, "engine_health", new=health_ready), patch.object(self.ts, "engine_configure", new=conf):
+            ready_body = await self.ts.api_voices_load(Request(scope))
+        self.assertEqual(ready_body, {"ok": True, "loading": False, "voice": "prentiss"})
 
     async def test_session_builds_the_right_engine(self) -> None:
         from agent import SpeechSession

@@ -72,13 +72,13 @@ Open from a **laptop on the LAN** (not `127.0.0.1` of the GPU box):
 - Patient UI: `https://<MSE_LAN_IP>:6173/patient` — Chrome **Advanced → Proceed** (self-signed)
 - HTTP on the **same** `:6173` 308s to that HTTPS URL (never to 127.0.0.1, never drops the port)
 - LiveKit signaling is same-origin `wss://<MSE_LAN_IP>:6173/rtc`
-- Pick a voice, then **Enter**. Allow camera + mic, headphones on, talk. LiveKit stays closed until a voice is chosen.
+- Pick a voice, then **Enter**. Allow camera + mic, headphones on, talk. LiveKit stays closed until a voice is chosen. On MiniCPM-o 5.5, a voice change shows a loading status and Enter stays locked until that voice is ready.
 - Grafana: `http://<MSE_LAN_IP>:3300` (anonymous Admin). **Not** msestream `:3000`.
   - **Agent logs** (home dashboard) — model-server KV/CUDA errors + per-service stdout
   - **Agent traces** — `SA_TRACE` events (`duplex.*`, `mc55.*`, barge-in, video.frame)
   - **Realtime stream** — duplex (`duplex.video_attach` → `duplex.first_audio`), Qwen (`qwen.video_frame` → `qwen.request` → `qwen.first_audio`), or MiniCPM-o 5.5 (`mc55.session_open` → `mc55.unit` → `mc55.first_audio`) then playout (`lane=stream`)
   - **Ada GPU** — VRAM / util / power over time plus sampler-computed 1m/5m/15m avg, p50, p95, peak, min headroom, duty cycle (`/d/speechagent-gpu`)
-- Admin: `http://<MSE_LAN_IP>:3390` — links `/patient`, `/examples`, Grafana, **Export all Loki logs** (`.ndjson.txt`) and **Export split loki logs** (zip of `.ndjson.txt` parts, each at most 9.99 MB). 24h lookback. Grafana Explore is capped at 5000 lines; this dump pages past that. `docker compose down` still wipes `./logs`.
+- Admin: `http://<MSE_LAN_IP>:3390` — links `/patient`, `/examples`, Grafana, **Export all Loki logs** (`.ndjson.txt`), **Export split loki logs** (zip of `.ndjson.txt` parts, each at most 9.99 MB), and **Purge all Loki logs** (deletes every retained line; Grafana goes empty within a minute or two). 24h lookback. Grafana Explore is capped at 5000 lines; this dump pages past that. Recreate **loki** once so the purge is not held 24h. `docker compose down` still wipes `./logs`.
 
 msestream `/patient` stays at `:5173`. This agent is `:6173`.
 
@@ -117,7 +117,7 @@ msestream keeps `:5173` / `:7860` / `:7880` / `:3000` / `:3100`. This stack uses
 | `agent` | Joins the room as a bot, streams A/V into the model, publishes speech back. |
 | `frontend` | Same capture-ui mux as msestream, on **:6173** host network, SPA at `/patient`, proxies `/api` and `/rtc` to loopback. |
 | `loki` / `promtail` / `grafana` | Log pipeline. Anonymous Grafana Admin. |
-| `admin-ui` | Download all Loki logs as `.ndjson.txt` (and a 9.99 MB-split zip). Anonymous on `:3390`. |
+| `admin-ui` | Download all Loki logs as `.ndjson.txt` (and a 9.99 MB-split zip), or purge every Loki line. Anonymous on `:3390`. |
 | `gpu-stats` | Host `nvidia-smi` sampler (query only, no VRAM). `SA_TRACE gpu.sample` / `gpu.summary` / `gpu.verdict` → Grafana **Ada GPU**. |
 | `log-collector` | Copies container stdout into `./logs/*.log`. |
 | `log-janitor` | On `compose down` (SIGTERM), deletes everything under `./logs/`. |
@@ -294,7 +294,7 @@ MiniCPM-o 4.5 is three colocated stages and needs a **clear 48 GB Ada**. `gpu-fr
 | Qwen `qwen.request skipped=no_frames` | Camera never produced a JPEG. Check `video.frame` and `QWEN_VIDEO_FPS`. Server `video.query` with an empty buffer returns `No frames buffered`. |
 | `Available KV cache memory: 0.0 GiB` | GPU not visible in StageEngineCoreProc, or Ada full. Recreate `model-server` after pull. Confirm `runtime: nvidia` and `CUDA_VISIBLE_DEVICES=0`. Free Ada VRAM (`nvidia-smi` on the GPU box). |
 | Grafana empty / wrong stack | Open **http://<MSE_LAN_IP>:3300**, not msestream `:3000`. Filter `{compose_project="speechagent"}`. |
-| Need every Loki line as a file | Grafana Explore stops at 5000 lines. Open **http://<MSE_LAN_IP>:3390** (same host as Grafana `:3300`) and use **Export all Loki logs** (`.ndjson.txt`) or **Export split loki logs** (zip, 9.99 MB parts). Retention is 24h. |
+| Need every Loki line as a file | Grafana Explore stops at 5000 lines. Open **http://<MSE_LAN_IP>:3390** (same host as Grafana `:3300`) and use **Export all Loki logs** (`.ndjson.txt`) or **Export split loki logs** (zip, 9.99 MB parts). Retention is 24h. **Purge all Loki logs** on that page deletes every line still in Loki. Recreate **loki** once after this change, or a purge waits a day. |
 | Ada GPU dashboard empty | Recreate **gpu-stats** (and Grafana if the **Ada GPU** link is missing). `docker compose logs gpu-stats` should show `gpu-stats hello` then a `gpu.summary` line every 30 s. Query-only `nvidia-smi` — it does not take VRAM. |
 | Logs still on disk after down | `docker compose logs log-janitor`. The janitor needs 20 s grace. Then `ls logs/`. |
 | Ada not used | `nvidia-smi` on the GPU box — compose `device_ids: ["1"]`. Inside the container `CUDA_VISIBLE_DEVICES=0`. |

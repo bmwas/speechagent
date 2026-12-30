@@ -54,13 +54,17 @@
     .muted { color: var(--muted); margin: 0 0 0.7rem; }
     .mono { font-family: ui-monospace, monospace; font-size: 0.88em; }
     .card-links { display: flex; flex-wrap: wrap; gap: 0.55rem; margin-top: 1rem; }
-    .card-links a {
+    .card-links a, .card-links button {
       display: inline-block;
       font-size: 0.88rem;
       font-weight: 600;
       padding: 0.5rem 0.95rem;
       border-radius: 8px;
       text-decoration: none;
+      border: 0;
+      font-family: inherit;
+      line-height: inherit;
+      cursor: pointer;
     }
     .card-links a.primary { background: var(--ada); color: #fff; }
     .card-links a.primary:hover { filter: brightness(1.06); }
@@ -71,6 +75,9 @@
       color: #fff;
     }
     .card-links a.split-export:hover { background: #334d6e; color: #fff; }
+    .card-links button.purge { background: #9b2c2c; color: #fff; }
+    .card-links button.purge:hover { filter: brightness(1.08); }
+    .card-links button.purge:disabled { opacity: 0.6; cursor: wait; }
   </style>
 </head>
 <body>
@@ -94,11 +101,13 @@
       <h2>Loki logs</h2>
       <p class="muted">Export all Loki logs downloads every stream Promtail keeps for <span class="mono">{compose_project="speechagent"}</span> from the 24h lookback. The file is <span class="mono">.ndjson.txt</span> so Drive can open it as text.</p>
       <p class="muted">Export split loki logs downloads one zip. Inside are the same logs as <span class="mono">.ndjson.txt</span> files of at most 9.99 MB each. Upload an inner text file, not the zip, if Drive must read it.</p>
-      <p class="muted"><span class="mono">docker compose down</span> still wipes <span class="mono">./logs</span>.</p>
+      <p class="muted">Purge all Loki logs deletes every one of those lines. Grafana goes empty within a minute or two. Export first if you still need them. <span class="mono">docker compose down</span> still wipes <span class="mono">./logs</span>.</p>
       <div class="card-links">
         <a href="/api/logs/export" class="secondary" id="export-loki-btn">Export all Loki logs</a>
         <a href="/api/logs/export-zip" class="split-export" id="export-loki-split-btn">Export split loki logs</a>
+        <button type="button" class="purge" id="purge-loki-btn">Purge all Loki logs</button>
       </div>
+      <p class="muted" id="purge-loki-status" hidden></p>
     </section>
   </main>
   <script>
@@ -106,6 +115,29 @@
     document.getElementById("grafana-link").href = "http://" + host + ":3300";
     document.getElementById("patient-link").href = "https://" + host + ":6173/patient";
     document.getElementById("examples-link").href = "https://" + host + ":6173/examples";
+    var purgeBtn = document.getElementById("purge-loki-btn");
+    var purgeStatus = document.getElementById("purge-loki-status");
+    purgeBtn.addEventListener("click", function () {
+      if (!confirm("Purge ALL Loki logs? Grafana will be empty. This cannot be undone. Export first if you still need them.")) {
+        return;
+      }
+      purgeBtn.disabled = true;
+      purgeStatus.hidden = false;
+      purgeStatus.textContent = "Purging every Loki line…";
+      fetch("/api/logs/purge", { method: "POST", cache: "no-store" })
+        .then(function (r) { return r.json().then(function (body) { return { ok: r.ok, body: body }; }); })
+        .then(function (out) {
+          if (out.ok && out.body && out.body.ok) {
+            purgeStatus.textContent = "Purged. Every Loki log is gone.";
+          } else {
+            purgeStatus.textContent = "Purge failed: " + ((out.body && out.body.error) || "Loki did not delete.");
+          }
+        })
+        .catch(function (err) {
+          purgeStatus.textContent = "Purge failed: " + (err && err.message ? err.message : err);
+        })
+        .then(function () { purgeBtn.disabled = false; });
+    });
   </script>
 </body>
 </html>

@@ -84,9 +84,9 @@ In a live visit no colleague stands behind `request_specialist` and `check_visib
 
 ### Watch it on the page
 
-Pick a voice in the greenroom, then Enter. LiveKit and the agent stay closed until you choose one. Then look at the **tool chart** under
+Pick a voice in the greenroom, then Enter. LiveKit and the agent stay closed until you choose one. If that voice still has to load, the greenroom shows a loading status and Enter stays locked until it is ready. Then look at the **tool chart** under
 the status strip. "Announced aloud" has to stay 0. The chart is for testing; a patient should not see it. The admin hub (`:3390`)
-links log downloads, `/patient`, and `/examples`.
+links log downloads, a Loki purge, `/patient`, and `/examples`.
 
 ![One chart card as the score sheet](diagrams/chart-score.svg)
 
@@ -336,7 +336,7 @@ Not in the file, and rarely needed: `MC55_CAPTIONS_URL` (`http://127.0.0.1:22458
 | out of memory while loading | another program is on the Ada (`nvidia-smi`), or lower `MC55_CTX` to 65536 |
 | "per second" on the page near or above 1000 ms | it cannot keep up: `MC55_VIDEO_DETAIL=low`, then `MC55_VIDEO_STACK=1` |
 | the chart shows when you spoke but not your words | `docker logs speechagent-captions-1`; Loki has `mc55.captions_down`. Everything else works without it. |
-| page says it is loading a voice | normal: one voice is loaded at a time, a change takes a minute or two |
+| greenroom says it is loading a voice | normal: one voice is loaded at a time. The page shows a loading status, not an error, and Enter unlocks when that voice is ready |
 | `vision` is wrong at every setting | try `MC55_PICTURE_PREP=gpu`; the two ways of resizing should agree |
 | `gpu-free FATAL` | something outside Docker holds the card; `nvidia-smi` names it |
 
