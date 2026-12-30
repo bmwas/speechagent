@@ -41,10 +41,12 @@ import numpy as np
 import websockets
 
 from audio import MODEL_RATE, pcm_rms
+from captions import Captions
 from duplex_style import STYLES, framing
 from frame_stack import FrameStacker
 from interview_tools import SPECS
-from mse_desk import make_tools
+from mse_desk import LOCAL, make_tools, to_msestream
+from tool_chart import ToolChart
 from trace import trace_exc, trace_stream
 
 LOG = logging.getLogger("minicpm55")
@@ -257,6 +259,8 @@ class MiniCPM55Engine:
         self._writing: dict[str, dict[str, Any]] = {}
         self._working: dict[str, str] = {}
         self.lane: deque[dict[str, Any]] = deque(maxlen=60)
+        self.chart = ToolChart(self.tool_specs, self._note)
+        self.captions = Captions(_env("MC55_CAPTIONS_URL", "") if _flag("MC55_CAPTIONS", True) else "", self.chart.caption, self._note)
         self._owed: dict[str, Any] | None = None  # a result it has not spoken after yet
         self._steer_next = ""
         self._steer_last = ""
@@ -366,7 +370,9 @@ class MiniCPM55Engine:
 
     def _note(self, event: str, **fields: Any) -> None:
         self.events.append({"t": time.monotonic(), "event": event, **fields})
-        trace_stream("speech", f"mc55.{event}", **fields)
+        # ``visit`` and ``row`` join a line to the tool chart on the page.
+        # trace_stream only enqueues; the writer thread owns stdout. Never flush here.
+        trace_stream("speech", f"mc55.{event}", clip=4000, visit=self.chart.visit, **fields)
 
     # ---- session -----------------------------------------------------------------------------
 
@@ -379,6 +385,9 @@ class MiniCPM55Engine:
             while not self.frames.fresh() and time.monotonic() < end and not self._closing:
                 await asyncio.sleep(0.05)
         await self._open(first=True)
+        if self.mode == "tools":
+            self.captions.start()
+            self.chart.captions = bool(self.captions.url)
         self._tasks = [asyncio.create_task(self._unit_loop()), asyncio.create_task(self._keeper())]
 
     async def _wait_engine(self, limit_s: float = 240.0) -> str:
@@ -461,6 +470,7 @@ class MiniCPM55Engine:
             think=self.think, barge=self.barge,
         )  # fmt: skip
         if first and self.opening and self.mode == "tools":
+            self.chart.add("guidance", OPENING, self._while(), "opening")
             await self.inject(OPENING)
 
     async def _handshake(self, first: bool) -> None:
@@ -487,6 +497,7 @@ class MiniCPM55Engine:
         self._unit_sent.clear()
         self._writing.clear()
         self._working.clear()
+        self.chart.lost("The connection to the model was lost.")
         self._owed = None
         self.seconds.clear()  # the engine counts from zero again
         self._buf.clear()
@@ -581,6 +592,8 @@ class MiniCPM55Engine:
         self._tasks = []
         self._finish_turn("close")
         await self._drop_socket()
+        await self.captions.close()
+        self.chart.end()
         self._note("session_end", **{k: v for k, v in self.stats.items() if not isinstance(v, list)})
 
     async def _send(self, body: dict[str, Any]) -> bool:
@@ -611,6 +624,7 @@ class MiniCPM55Engine:
             self._t_last_voice = now
         elif self._voice_on and now - self._t_last_voice > 0.4:
             self._voice_on = False
+        self.captions.feed(pcm16, self.chart.speech("you", len(pcm16) / 2 / sample_rate) if voiced else 0)
         if self.ready:
             self._buf.extend(pcm16)
 
@@ -673,6 +687,7 @@ class MiniCPM55Engine:
         self._unit_sent[body["input_id"]] = now
         self._unit_n += 1
         self._t_last_unit = now
+        self.chart.tick(unit)
         if not await self._send({"type": "input.append", "input": body}):
             return
         trace_stream(
@@ -699,6 +714,7 @@ class MiniCPM55Engine:
     async def finding(self, who: str, text: str) -> bool:
         """Something a colleague noticed without being asked."""
         self._show("finding", name=who, text=text[:160])
+        self.chart.add("finding", text, self._while(), who)
         return await self.inject(json.dumps({"from": who, "status": "observed", "result": text, "silent": True}))
 
     async def _flush_steer(self, now: float) -> None:
@@ -712,6 +728,7 @@ class MiniCPM55Engine:
             self.stats["steers"] += 1
             self._note("steer", text=text[:160])
             self._show("guidance", text=text[:160])
+            self.chart.add("guidance", text, self._while())
 
     # ---- down --------------------------------------------------------------------------------
 
@@ -751,24 +768,34 @@ class MiniCPM55Engine:
             if ev.get("reason") in ("turn_eos", "listen"):
                 self._turn_over(unit, str(ev["reason"]))
         elif kind == "response.unit.started":
+            came_in = [
+                str(e.get("tool_call_id") or "") for e in ev.get("tool_events") or []
+                if isinstance(e, dict) and e.get("type") == "tool_result"
+            ]  # fmt: skip
+            for call_id in came_in:
+                self.chart.entered(f"{generation}:{call_id}", unit)
             if unit >= 0:
-                self.second(unit)["results"] += [
-                    str(e.get("tool_call_id") or "") for e in ev.get("tool_events") or []
-                    if isinstance(e, dict) and e.get("type") == "tool_result"
-                ]  # fmt: skip
+                self.second(unit)["results"] += came_in
         elif kind == "response.think.delta":
+            text = "".join(str(s.get("text") or "") for s in ev.get("steps") or [])
+            self.chart.thinks(text, self._while(), unit)
             if unit >= 0:
-                self.second(unit)["think"] += sum(len(str(s.get("text") or "")) for s in ev.get("steps") or [])
+                self.second(unit)["think"] += len(text)
         elif kind == "response.tool_call.begin":
-            self._writing[str(ev.get("tool_call_id") or "")] = {"t": time.monotonic(), "unit": unit, "talking": int(self.generating)}
+            call_id = str(ev.get("tool_call_id") or "")
+            self._writing[call_id] = {"t": time.monotonic(), "unit": unit, "talking": int(self.generating)}
+            self.chart.writing(f"{generation}:{call_id}", self._while(), unit)
         elif kind == "response.tool_call.delta":
+            text = "".join(str(s.get("text") or "") for s in ev.get("steps") or [])
+            self.chart.wrote(f"{generation}:{ev.get('tool_call_id') or ''}", text)
             if unit >= 0:
-                self.second(unit)["call"] += sum(len(str(s.get("text") or "")) for s in ev.get("steps") or [])
+                self.second(unit)["call"] += len(text)
         elif kind == "response.think.end":
             text = str(ev.get("full_text") or "")
             self._show("thought", text=text[:240])
+            row = self.chart.thought(text, self._while(), unit)["n"]
             self.stats["think_chars"] += len(text)
-            self._note("think", chars=len(text), text=text[:400], while_speaking=int(self.generating))
+            self._note("think", row=row, chars=len(text), text=text[:1200], while_speaking=int(self.generating))
         elif kind == "response.tool_call.done":
             self._on_tool_call(ev, generation)
         elif kind == "response.unit.metrics":
@@ -815,7 +842,8 @@ class MiniCPM55Engine:
         if not pcm:
             return
         now = time.monotonic()
-        if unit >= 0 and pcm_rms(pcm) >= 100:  # a second of padding is not speech
+        loud = pcm_rms(pcm) >= 100  # a second of padding is not speech
+        if unit >= 0 and loud:
             self.second(unit)["spoke_ms"] += int(len(pcm) / 2 / rate * 1000)
         self._begin_turn(unit)
         if not self._turn_first_audio:
@@ -835,6 +863,8 @@ class MiniCPM55Engine:
             self._turn_gap_ms = max(self._turn_gap_ms, _ms(self._turn_last_audio, now))
         self._turn_last_audio = now
         self._turn_audio_ms += len(pcm) / 2 / rate * 1000.0
+        if loud:
+            self.chart.speech("it", len(pcm) / 2 / rate, self._turn_text, unit)
         if self._draining_since:
             self._draining_since = now
         self._out.append((pcm, rate))
@@ -878,6 +908,7 @@ class MiniCPM55Engine:
     def _finish_turn(self, how: str) -> None:
         text = self._turn_text.strip()
         if text:
+            self.chart.said(text)
             self.said.append(text)
             del self.said[:-40]
             slip = LEAK.search(text)
@@ -889,6 +920,7 @@ class MiniCPM55Engine:
                 self.stats["fillers"] += 1
                 self._note("filler", word=filler.group(0), text=text[:300])
                 self._show("announced", text=text[:160])
+                self.chart.add("announced", text)
         if self._turn_first_audio or text:
             self.stats["turns"] += 1
             wall = _ms(self._turn_first_audio, self._turn_last_audio) + 1000 if self._turn_first_audio else -1
@@ -923,7 +955,8 @@ class MiniCPM55Engine:
         if ev.get("error") or not isinstance(ev.get("call"), dict):
             # The engine has already told the model its call was malformed. Answering again would end the session.
             self.stats["tool_errors"] += 1
-            self._note("tool_error", call_id=call_id, error=str(ev.get("error"))[:200], raw=str(ev.get("full_text"))[:300], **wrote)
+            row = self.chart.rejected(f"{generation}:{call_id}", str(ev.get("error") or "not a call"), str(ev.get("full_text") or ""), unit)["n"]
+            self._note("tool_error", row=row, call_id=call_id, error=str(ev.get("error"))[:200], raw=str(ev.get("full_text"))[:600], **wrote)
             self._show("bad call", text=str(ev.get("error"))[:160])
             return
         call = ev["call"]
@@ -933,7 +966,13 @@ class MiniCPM55Engine:
         self.stats["calls_while"][self._while()] += 1
         if unit >= 0:
             self.second(unit)["calls"].append(name)
-        self._note("tool_call", call_id=call_id, name=name, args=json.dumps(args, ensure_ascii=False)[:300], while_speaking=speaking, during=self._while(), **wrote)
+        lean = getattr(self.tools, "menu", "") == "lean" and name not in LOCAL and isinstance(args, dict)
+        port = to_msestream(name, args) if lean else None
+        row = self.chart.call(f"{generation}:{call_id}", name, args, self._while(), wrote["write_ms"], port, unit)["n"]
+        self._note(
+            "tool_call", row=row, call_id=call_id, name=name, args=json.dumps(args, ensure_ascii=False)[:1200],
+            while_speaking=speaking, during=self._while(), unit=unit, **wrote,
+        )  # fmt: skip
         self._show("call", name=name, text=json.dumps(args, ensure_ascii=False)[:160], ms=wrote["write_ms"])
         key = name + json.dumps(args, sort_keys=True, default=str)
         if key in self._working.values():
@@ -951,6 +990,7 @@ class MiniCPM55Engine:
         if generation != self._generation:
             return False  # belongs to a session that is gone
         ok = await self._send({"type": "input.tool_result", "tool_call_id": call_id, "content": result[:1200]})
+        self.chart.result(f"{generation}:{call_id}", result, ok)
         self._show("result", name=name, text=result[:160])
         return ok
 
@@ -983,7 +1023,7 @@ class MiniCPM55Engine:
         self.stats["tool_ms"].append(took)
         self._owed = {"name": name, "t": time.monotonic()}
         self._note(
-            "tool_result", call_id=call_id, name=name, ok=ok, ms=took, result=result[:300], late=int(late),
+            "tool_result", call_id=call_id, name=name, ok=ok, ms=took, result=result[:1200], late=int(late),
             spoke_meanwhile_ms=int(max(0.0, self._turn_audio_ms - audio0)),
         )  # fmt: skip
         if late:
@@ -995,6 +1035,7 @@ class MiniCPM55Engine:
             except Exception:
                 return
             if generation == self._generation:
+                self.chart.later(f"{generation}:{call_id}", result)
                 await self.inject(f"A late answer to your earlier {name}: {result[:1000]} Use it only if it still fits.")
 
     # ---- playback ----------------------------------------------------------------------------
@@ -1009,6 +1050,7 @@ class MiniCPM55Engine:
         if not (self._turn_open or self._draining_since or self._out):
             return
         self._out.clear()
+        self.chart.cut()
         if self._suppress:
             return
         self.stats["barges"] += 1

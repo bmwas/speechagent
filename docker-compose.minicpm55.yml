@@ -67,6 +67,35 @@ services:
       gpu-free:
         condition: service_completed_successfully
 
+  # Writes down what the patient says, for the tool chart and the logs only. CPU, the image msestream uses.
+  # The model never sees it and nothing waits for it. MC55_CAPTIONS=0 leaves it out.
+  captions:
+    profiles: ["captions"]
+    image: ghcr.io/ggml-org/whisper.cpp:main@sha256:cdfceef9caa5fed3efaf07bfc7d1ea0e43d28536e1521f448570b0ab02886abb
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        export PATH=/app/build/bin:$$PATH
+        M=/app/models/ggml-base.en.bin
+        if [ ! -s "$$M" ]; then
+          M=/models/ggml-base.en.bin
+          if [ ! -s "$$M" ]; then
+            wget -q -O "$$M.part" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
+            mv "$$M.part" "$$M"
+          fi
+        fi
+        F=""
+        if whisper-server -h 2>&1 | grep -q -- --no-flash-attn; then F=--no-flash-attn; fi
+        exec whisper-server -m "$$M" --host 0.0.0.0 --port 8080 --language en --no-gpu -t 4 $$F
+    volumes:
+      - ./models/whisper:/models
+    ports:
+      - "127.0.0.1:22458:8080"
+    cpus: "4"
+    logging: *log
+    restart: unless-stopped
+
   # One-shot: download and lay out the weights. No GPU.
   minicpm55-prepare:
     profiles: ["minicpm55-setup"]
@@ -122,6 +151,8 @@ services:
       MC55_SPEAK_THRESHOLD: ${MC55_SPEAK_THRESHOLD:-0.5}
       MC55_OPENING: ${MC55_OPENING:-1}
       MC55_TOOL_DELAY_S: ${MC55_TOOL_DELAY_S:-0}
+      MC55_CAPTIONS: ${MC55_CAPTIONS:-1}
+      MC55_CAPTIONS_URL: ${MC55_CAPTIONS_URL:-http://127.0.0.1:22458}
       MC55_OUT: /out
       STREAM_TRACE: ${STREAM_TRACE:-1}
       TRACE_ASYNC_WRITE: ${TRACE_ASYNC_WRITE:-1}

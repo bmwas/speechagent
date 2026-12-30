@@ -42,7 +42,10 @@ class Base(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.fake = FakeEngine()
         self.runner, port = await serve(self.fake)
-        self.env = patch.dict(os.environ, {"MC55_ENGINE_WS": f"ws://127.0.0.1:{port}/backend", "MC55_CAMERA_WAIT_S": "0"})
+        self.env = patch.dict(
+            os.environ,
+            {"MC55_ENGINE_WS": f"ws://127.0.0.1:{port}/backend", "MC55_CAMERA_WAIT_S": "0", "MC55_CAPTIONS": "0"},
+        )
         self.env.start()
         # Ten times faster than life.
         self.speed = patch.multiple(minicpm55, UNIT_S=0.1)

@@ -119,6 +119,7 @@ llama.cpp-omni serving `openbmb/MiniCPM-o-5_5-gguf` on one Ada. True full duplex
 | `MC55_TOOLSET` | `lean` | Nine of msestream's interviewer tools with short calls, and `look_closer`. `msestream` is its own list; `trial` the three small ones. |
 | `MC55_STYLE` | `quiet` | Thinks and calls tools without a word about it, also while the patient talks. `quick` and `card` are the alternatives; `scripts/mc55.sh test styles` compares them. |
 | `MC55_THINK` | `on` | May think, in silence. `off`: calls only. |
+| `MC55_CAPTIONS` | `1` | Writes the patient's words beside the tool calls (page and Loki), with Whisper on the CPU. The model never sees them. |
 | `PLAYOUT_START_MS` / `PLAYOUT_REBUFFER_MS` | `250` / `250` | Speech arrives in one-second pieces. |
 
 Bring it up on Ada (GPU box only). `.env` stays on the current Qwen/4.5 values; the launcher layers `minicpm55.env`:
@@ -163,12 +164,15 @@ Run in this order:
 | `mind` | 8 | serial sevens, remembered words, the date, two stories, a corrected answer, a topic kept for later |
 | `desk` | 21 | everyday visit moments, most of them ones SophonV2 got wrong |
 
-On the page: talk for about half a minute about yourself and watch the box under the status strip. Notes must appear while you talk. If it says "Let me check" aloud, that is a fail.
+On the page: talk for about half a minute about yourself and watch the **tool chart** under the status strip. Notes must appear while you talk. If it says "Let me check" aloud, that is a fail. Each call card shows what had come in, what it thought, the call, what came back, when the model got it, and what followed. The same chain is in Loki as `mc55.chain`. Live visits keep `TRACE_ASYNC_WRITE=1` so those lines enqueue and do not block the unit loop.
 
-Grafana (`http://<MSE_LAN_IP>:3300`, dashboard **Agent traces**, panel **MiniCPM-o 5.5 silent lane**):
+Grafana (`http://<MSE_LAN_IP>:3300`, dashboard **Agent traces**, panel **why it called, and what came of it**):
 
 ```
+{compose_project="speechagent", event="mc55.chain"}
 {compose_project="speechagent", event="mc55.tool_call"}
+{compose_project="speechagent", event="mc55.you"}
+{compose_project="speechagent", event="mc55.tool_in"}
 {compose_project="speechagent", event="mc55.filler"}
 {compose_project="speechagent", event="mc55.leak"}
 {compose_project="speechagent", event="mc55.look"}
@@ -507,6 +511,7 @@ Promtail parses the prefix, labels `agent` + `event` + `lane`, and stores `sessi
 | `mc55.turn` | Turn closed (ttfa/ttft/gap/rtf/audio_ms, text clip) |
 | `mc55.barge` / `mc55.yielded` / `mc55.yield_timeout` / `mc55.talk_over` / `mc55.cut_in` | Interrupt / yield timing |
 | `mc55.think` / `mc55.tool_call` / `mc55.tool_answered` / `mc55.tool_result` / `mc55.tool_error` / `mc55.inject` | Tools-mode thinking and in-memory tools |
+| `mc55.chain` / `mc55.you` / `mc55.tool_in` | Finished-call story (`visit`, `row`, `story`); patient words; result reached the model |
 | `mc55.filler` / `mc55.leak` | It announced its silent work ("let me check") / said a tool's name or a colleague's role aloud |
 | `mc55.look` / `mc55.steer` | `look_closer` enlarged one part of the picture for 4 s / private guidance was injected |
 | `mc55.case_start` / `mc55.case_pass` / `mc55.case_fail` / `mc55.test_done` | One of the 49 cases started, passed, or failed, then the set total |
@@ -541,6 +546,8 @@ speechagent/
     barge_in.py               Silero (LiveKit) or energy VAD + echo-aware interrupt
     native_minicpm.py         OpenBMB `/v1/worker/duplex` client
     minicpm55.py              MiniCPM-o 5.5 llama.cpp-omni `/backend` client
+    tool_chart.py             visit tool chart: causal chain for the page and Loki
+    captions.py               patient words for the chart (Whisper CPU; model never sees them)
     frame_stack.py            1/4/9 camera frames per 1 s unit
     voices55.py               SophonV2 voice catalog for 5.5
     trace.py                  SA_TRACE JSON
@@ -658,7 +665,8 @@ See [`.env`](.env). Important knobs:
 | 5.5 out of memory while loading | Another program is on the Ada (`nvidia-smi`), or lower `MC55_CTX` in `minicpm55.env` and `scripts/mc55.sh up` again. Default quant is `Q4_K_M`. |
 | 5.5 page says it is loading a voice | Normal: one voice is loaded at a time; a change takes a minute or two. |
 | 5.5 "per second" on the page near or above 1000 ms | Engine cannot keep up: set `MC55_VIDEO_DETAIL=low`, then `MC55_VIDEO_STACK=1`, then `scripts/mc55.sh up`. |
-| Grafana has no `mc55.*` lines | Agent stdout uses `SA_TRACE`. Engine load/VRAM is `mc55.engine.ready`. Verbose llama.cpp-omni output is **not** in Loki — it is `models/minicpm55/logs/engine.log`. |
+| Grafana has no `mc55.*` lines | Agent stdout uses `SA_TRACE`. Engine load/VRAM is `mc55.engine.ready`. Verbose llama.cpp-omni output is **not** in Loki — it is `models/minicpm55/logs/engine.log`. Live visits keep `TRACE_ASYNC_WRITE=1`. |
+| the chart shows when you spoke but not your words | `docker logs speechagent-captions-1`; Loki has `mc55.captions_down`. Everything else works without it. |
 
 ## References
 

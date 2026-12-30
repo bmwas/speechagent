@@ -59,8 +59,43 @@ It also fetches OpenBMB's own instructions for the two lanes and copies msestrea
 
 ### Watch it on the page
 
-Connect and look at the box under the status strip: every thought, call and result, and whether it happened **while it talked**, **while you
-talked** or **in silence**. "Announced aloud" has to stay 0. The box is for testing; a patient should not see it.
+Connect and look at the **tool chart** under the status strip. "Announced aloud" has to stay 0. The chart is for testing; a patient should
+not see it.
+
+- **Time line**: your voice, its voice, its thoughts, and a bar for every call: hatched while the call is written, filled while the tool runs.
+  Arrows show the chain of the newest call. Tap any bar to see the chain of that one.
+- **Cards**, newest first. Each call tells its story in order, with the seconds between the steps: what had come in (your words, a result, a
+  finding), what it thought, what it called with which arguments and what it was saying at that moment, what came back, when the model really
+  got it, what it said next, and what it called next because of it. Beside it: what the camera showed when the call began.
+- **Tools**: the menu the model was given, with counts. Tap one for all its calls.
+- **Copy**, **Download** and **JSON** hold the whole visit. The chart stays after you disconnect, until the next visit begins.
+
+How far to trust the arrows: the order is exact. "Had come in" means the model had been given it by the second in which it began to write, and
+"the model got the result" is the second the engine reports. Its thoughts are the only reasons it states itself. That one step caused the
+next is what the order suggests.
+
+Your words come from Whisper on the CPU (`captions` container, `MC55_CAPTIONS`), a second or two late. The model hears the sound itself and
+never sees them, so a wrong caption is not a mistake of the model. The camera pictures stay in the browser tab.
+
+### The same in Loki
+
+Grafana **Agent traces**, panel "why it called, and what came of it", has one line for every call. Each line carries `visit` and `row`, which
+are also on the card under "Exact text". Those lines go through the async `SA_TRACE` writer (`TRACE_ASYNC_WRITE=1`) and do not block the unit loop.
+
+| Event | Holds |
+| --- | --- |
+| `mc55.chain` | One finished call: `story` (all steps with times), `cause`, `thought`, `name`, `args`, `saying`, `result`, `then_said`, `led_to`, and `write_ms`, `run_ms`, `in_ms` (until the model got it), `said_ms` (until it spoke), `it_spoke_ms`, `you_spoke_ms` |
+| `mc55.you` | A stretch of your voice: `at_s`, `seconds`, `text` |
+| `mc55.think`, `mc55.tool_call`, `mc55.tool_result`, `mc55.tool_in`, `mc55.turn` | The single steps as they happen |
+
+```
+{event="mc55.chain"} | json | line_format "{{.name}} [{{.status}}] {{.story}}"
+{event="mc55.chain"} | json | name="note" | line_format "{{.args}} >> {{.then_said}}"   the words after a note must not give it away
+{event="mc55.chain"} | json | status!~"ok|done|shown|cleared|observed"                 calls that did not work out
+{event="mc55.chain"} | json | cause=~".*nothing new.*"                                 calls that nothing led to
+{event="mc55.chain"} | json | said_ms > 3000                                           slow to use what it got
+{event=~"mc55.(you|think|tool_call|tool_in|turn)"} | json | visit="…"                  one visit, step by step
+```
 
 | Do this | Expect |
 | --- | --- |
@@ -175,7 +210,9 @@ A FAIL is a finding about the model unless the row says "could not run".
 | `agent/src/voices55.py` | the voice list |
 | `agent/src/mc55_bench.py`, `agent/assets/mc55/` | the scripted tests and their synthetic patient |
 | `agent/src/agent.py`, `token_server.py` | small branches for `MODEL_BACKEND=minicpm55` |
-| `frontend/src/FloorMetrics.tsx` | memory, time per second, frames and barge-ins; the box with thoughts, calls and results |
+| `frontend/src/FloorMetrics.tsx` | memory, time per second, frames and barge-ins; how much it did at once |
+| `agent/src/tool_chart.py`, `frontend/src/ToolChart.tsx`, `toolChart.ts` | the tool chart: what led to each call and what came of it, for the page (`/api/tools/chart`) and for Loki (`mc55.chain`) |
+| `agent/src/captions.py` | your words for the chart, from the `captions` container |
 
 ## Settings worth trying
 
@@ -195,6 +232,7 @@ Change `minicpm55.env`, then `scripts/start_speechagent.sh rebuild` (for `MC55_Q
 | Grafana has no `mc55.*` lines | Agent stdout uses `SA_TRACE` (`mc55.unit`, `mc55.first_audio`, `mc55.filler`, `mc55.case_fail`, …). Engine load/VRAM is `mc55.engine.ready` from the supervisor. The verbose llama.cpp-omni dump is **not** in Loki — it is `models/minicpm55/logs/engine.log` so it cannot flood the realtime pipeline. Live visits keep `STREAM_TRACE=1` and `TRACE_ASYNC_WRITE=1`. The bench silences 1 Hz unit lines so the report stays readable; case verdicts still go to Loki. |
 | out of memory while loading | another program is on the Ada (`nvidia-smi`), or lower `MC55_CTX` to 65536 |
 | "per second" on the page near or above 1000 ms | it cannot keep up: `MC55_VIDEO_DETAIL=low`, then `MC55_VIDEO_STACK=1` |
+| the chart shows when you spoke but not your words | `docker logs speechagent-captions-1`; Loki has `mc55.captions_down`. Everything else works without it. |
 | page says it is loading a voice | normal: one voice is loaded at a time, a change takes a minute or two |
 | `vision` is wrong at every setting | try `MC55_PICTURE_PREP=gpu`; the two ways of resizing should agree |
 | `gpu-free FATAL` | something outside Docker holds the card; `nvidia-smi` names it |

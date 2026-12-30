@@ -84,6 +84,14 @@ copy_protocol() {
     echo "copied nothing: the built-in short instructions are used"
 }
 
+# Your words on the tool chart: Whisper on the CPU, the image msestream uses. Nothing depends on it.
+captions() {
+  [ "$(setting MC55_CAPTIONS 1)" != 0 ] || return 0
+  mkdir -p models/whisper
+  COMPOSE_PROFILES=minicpm55,captions dc up -d --no-deps captions ||
+    echo "note  : the captions did not start. All else works; the tool chart shows when you spoke, without your words."
+}
+
 wait_ready() {
   local i s last=""
   for ((i = 0; i < 600; i++)); do
@@ -127,6 +135,7 @@ case "$cmd" in
     ls "$DIR"/voices/*/prompt_cache.gguf >/dev/null 2>&1 || echo "note  : no SophonV2 voice prepared yet; it will speak with its bundled voice"
     mkdir -p mc55-results
     if engine_up; then
+      dc build agent frontend
       FREE_ADA_GPU=0 dc up -d   # already ours; do not clear the card under it
     else
       others="$(docker ps --format '{{.Names}}' | grep -vE '^speechagent-' | grep -iE 'sophon|engine|vllm|sglang' || true)"
@@ -138,6 +147,7 @@ case "$cmd" in
       dc up -d --build
     fi
     wait_ready
+    captions
     say "Ready: https://$(setting MSE_LAN_IP SERVER):$(setting FRONTEND_PORT 6173)/patient"
     ;;
   refresh)
@@ -148,6 +158,7 @@ case "$cmd" in
     if engine_up; then
       dc up -d --no-deps agent frontend
       wait_ready
+      captions
       say "Agent and page rebuilt; the model stayed loaded. Reload the page."
     else
       say "Agent and page rebuilt. 5.5 is not running: scripts/mc55.sh up"
@@ -176,7 +187,7 @@ case "$cmd" in
   status) ctl "$CTL/health" || echo "engine not running"; echo; dc ps ;;
   logs) dc logs --tail 80 minicpm55-engine agent; echo "engine log: $DIR/logs/engine.log" ;;
   down)
-    dc down
+    COMPOSE_PROFILES=minicpm55,captions dc down
     echo "Stopped. Containers that were running before (docker start NAME to bring one back):"
     if [ -f mc55-results/running-before.txt ]; then
       comm -23 mc55-results/running-before.txt <(docker ps --format '{{.Names}}' | sort) | grep -v '^speechagent-' || echo "  none"

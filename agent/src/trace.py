@@ -228,7 +228,7 @@ def trace_stream(agent: str, event: str, **fields: Any) -> None:
     trace(agent, event, **fields)
 
 
-def trace(agent: str, event: str, **fields: Any) -> None:
+def trace(agent: str, event: str, *, clip: int = 240, **fields: Any) -> None:
     global _trace_dropped
     if _DISABLED:
         return
@@ -252,7 +252,7 @@ def trace(agent: str, event: str, **fields: Any) -> None:
         payload["trace_queue_dropped"] = _trace_dropped
     if fields:
         for key, value in fields.items():
-            payload[key] = _clip(value)
+            payload[key] = _clip(value, clip)
     payload["seq"] = _next_seq(agent)
     try:
         line = TRACE_PREFIX + json.dumps(payload, default=str, separators=(",", ":"))

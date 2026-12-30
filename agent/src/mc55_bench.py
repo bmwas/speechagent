@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 # Before the client is imported: its live trace lines would bury the results.
-os.environ.update(STREAM_TRACE="0", TRACE_HIRES="0", TRACE_DEBUG="0")
+os.environ.update(STREAM_TRACE="0", TRACE_HIRES="0", TRACE_DEBUG="0", MC55_CAPTIONS="0")
 
 import numpy as np
 import websockets

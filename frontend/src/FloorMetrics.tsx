@@ -1,16 +1,6 @@
 import { useEffect, useState } from "react";
 import type { VoiceFamily } from "./voices";
 
-type LaneEntry = {
-  what: string;
-  name?: string;
-  text?: string;
-  ms?: number;
-  during?: "talking" | "listening" | "silence";
-  ago_s: number;
-};
-const DURING = { talking: "while it talked", listening: "while you talked", silence: "in silence" };
-
 type LiveData = {
   ok: boolean;
   floor?: string;
@@ -37,7 +27,6 @@ type LiveData = {
   lag_units?: number;
   tool_calls?: number;
   barges?: number;
-  lane?: LaneEntry[];
   both?: Record<string, number>;
   screen?: string;
   calls_while?: Record<string, number>;
@@ -198,9 +187,8 @@ export default function FloorMetrics({ connected, room }: Props) {
   );
 }
 
-// MiniCPM-o 5.5: what it thinks and does without a word, beside its speech.
+// MiniCPM-o 5.5: how much it did at once. The calls themselves are in the tool chart below.
 function SilentLane({ live }: { live: LiveData }) {
-  const lane = live.lane ?? [];
   const n = (key: string) => live.both?.[key] ?? 0;
   const c = (key: string) => live.calls_while?.[key] ?? 0;
   return (
@@ -221,26 +209,6 @@ function SilentLane({ live }: { live: LiveData }) {
         </div>
       </div>
       {live.screen && <div className="tool-lane-screen">On screen: {live.screen}</div>}
-      {lane.length === 0 ? (
-        <p className="muted">No thoughts or calls yet. Tell it something about your sleep, or hold something up.</p>
-      ) : (
-        <ul>
-          {[...lane].reverse().map((e, i) => (
-            <li key={i} className={`lane-${e.what.replace(/ /g, "-")}`}>
-              <span className="lane-what">{e.what}</span>
-              <span className="lane-text">
-                {e.name ? <b>{e.name} </b> : null}
-                {e.text}
-              </span>
-              <span className="lane-when">
-                {e.during ? `${DURING[e.during]}, ` : ""}
-                {e.ms != null ? `${(e.ms / 1000).toFixed(1)} s, ` : ""}
-                {e.ago_s} s ago
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   );
 }

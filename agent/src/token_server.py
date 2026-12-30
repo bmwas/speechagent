@@ -55,6 +55,7 @@ app.add_middleware(
 )
 
 _bots: dict[str, SpeechSession] = {}
+_charts: dict[str, Any] = {}  # room -> the last visit's tool chart, readable after the visit has ended
 _bots_lock: asyncio.Lock | None = None
 _humans: dict[str, set[str]] = {}
 _ready_cache: tuple[float, dict[str, Any]] | None = None
@@ -189,6 +190,25 @@ def public_ws_url(request: Request | None = None) -> str:
     if not host:
         return ""
     return f"{ws}://{host}"
+
+
+def _keep_chart(room_id: str) -> Any:
+    """The chart of the visit in this room, or of the last one. Backends without tools have none."""
+    bot = _bots.get(room_id)
+    if bot is None:
+        return _charts.get(room_id)
+    chart = getattr(bot.engine, "chart", None) if getattr(bot.engine, "mode", "") == "tools" else None
+    if chart is not None:
+        _charts.pop(room_id, None)
+        _charts[room_id] = chart
+        while len(_charts) > 4:
+            _charts.pop(next(iter(_charts)))
+    return chart
+
+
+def _forget_bot(room_id: str) -> None:
+    _keep_chart(room_id)
+    _bots.pop(room_id, None)
 
 
 @app.get("/health")
@@ -514,7 +534,7 @@ async def livekit_token(request: Request):
         if bot is None or not bot._running:
             bot = SpeechSession(
                 room_id,
-                on_stopped=lambda rid=room_id: _bots.pop(rid, None),
+                on_stopped=lambda rid=room_id: _forget_bot(rid),
                 voice_id=voice_id,
             )
             _bots[room_id] = bot
@@ -580,8 +600,19 @@ async def livekit_leave(request: Request):
     bot = _bots.get(room_id)
     if bot is not None and not humans:
         await bot.stop()
-        _bots.pop(room_id, None)
+        _forget_bot(room_id)
     return {"ok": True}
+
+
+@app.get("/api/tools/chart")
+async def api_tool_chart(request: Request):
+    """The tool chart of the visit in this room, or of the last one: only what changed after ``after``."""
+    room_id = request.query_params.get("room") or "default"
+    chart = _keep_chart(room_id)
+    if chart is None:
+        return {"ok": False, "error": "no tool chart", "room": room_id}
+    after = request.query_params.get("after") or "0"
+    return chart.since(request.query_params.get("visit") or "", int(after) if after.isdigit() else 0)
 
 
 @app.get("/api/live")

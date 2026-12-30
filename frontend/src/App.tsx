@@ -13,6 +13,7 @@ import { isFailedToFetch, livekitConnectUrl, upgradeLanHttp } from "./upgradeHtt
 import VoicePicker from "./VoicePicker";
 import FloorMetrics from "./FloorMetrics";
 import SessionLab from "./SessionLab";
+import ToolChart from "./ToolChart";
 import Greenroom, { type Admission } from "./Greenroom";
 import {
   DEFAULT_VOICE_ID,
@@ -173,6 +174,7 @@ export default function App() {
   const [family, setFamily] = useState<VoiceFamily>("minicpm");
   const [voices, setVoices] = useState<VoiceInfo[]>(FALLBACK_VOICES_MINICPM);
   const [voiceId, setVoiceId] = useState(DEFAULT_VOICE_ID);
+  const [voicesAsked, setVoicesAsked] = useState(false); // until then voiceId may be one this model has not
   const localRef = useRef<HTMLVideoElement>(null);
   const remoteAudioRef = useRef<HTMLAudioElement>(null);
   const lkRoomRef = useRef<Room | null>(null);
@@ -238,6 +240,8 @@ export default function App() {
             ? `Health check could not reach https://${host}/health (Failed to fetch). Accept the self-signed certificate (Advanced → Proceed), then reload. From a laptop use the GPU LAN IP, not 127.0.0.1.`
             : raw,
         );
+      } finally {
+        if (!cancelled) setVoicesAsked(true);
       }
     })();
     return () => {
@@ -584,11 +588,11 @@ export default function App() {
   const showGreenroom = !leftOnPurpose && !lkOn;
 
   useEffect(() => {
-    if (!showGreenroom || !admitted || !signalOk || needGesture || insecure || httpPage) return;
+    if (!showGreenroom || !admitted || !signalOk || !voicesAsked || needGesture || insecure || httpPage) return;
     if (autoTriedRef.current || connectingRef.current || state === "connecting") return;
     autoTriedRef.current = true;
     void connect();
-  }, [showGreenroom, admitted, signalOk, needGesture, insecure, httpPage, state, connect]);
+  }, [showGreenroom, admitted, signalOk, voicesAsked, needGesture, insecure, httpPage, state, connect]);
 
   const picker = (
     <VoicePicker
@@ -620,7 +624,7 @@ export default function App() {
               a secure context, so camera/mic stay blocked.
             </div>
           ) : null}
-          {showGreenroom ? null : picker}
+          {showGreenroom || lkOn ? null : picker}
           <div className="row">
             <button
               type="button"
@@ -638,6 +642,7 @@ export default function App() {
             <span className="status">transport: {state}</span>
           </div>
           <FloorMetrics connected={lkOn} room={ROOM} />
+          <ToolChart connected={lkOn} room={ROOM} camera={localRef} />
           {error && !lkOn ? <p className="muted">error: {error}</p> : null}
           <div className="previews">
             <div className="tile">
