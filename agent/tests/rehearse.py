@@ -47,6 +47,7 @@ def _dbg(hid: str, msg: str, data: dict) -> None:
     except Exception:
         pass
 _dbg("A", "rehearse imported bench", {"bench_file": getattr(bench, "__file__", ""), "has_Person": hasattr(bench, "Person"), "scenes": Path("/app/mc55_scenes.py").exists(), "cases": Path("/app/mse_cases.py").exists(), "src_on_path": str(HERE.parent / "src"), "src_exists": (HERE.parent / "src").is_dir(), "sys_path0": sys.path[:4]})
+print(f"DEBUG rehearse bench={getattr(bench, '__file__', '')} Person={hasattr(bench, 'Person')} scenes={Path('/app/mc55_scenes.py').exists()} cases={Path('/app/mse_cases.py').exists()}", file=sys.stderr)
 # #endregion
 try:
     from mc55_bench import Person, Rig  # noqa: E402

@@ -62,6 +62,7 @@ _probe_agent_code() {
     out="$(dc run --rm --no-deps -T agent python -c 'import os,mc55_bench; print(mc55_bench.__file__); print("Person", hasattr(mc55_bench,"Person")); print("scenes", os.path.exists("/app/mc55_scenes.py")); print("cases", os.path.exists("/app/mse_cases.py")); print("silent", "silent" in open(mc55_bench.__file__).read())' 2>&1 || true)"
   fi
   _dbg A "container bench probe" "$(python3 -c 'import json,sys; print(json.dumps({"where":sys.argv[1],"probe":sys.argv[2],"host_scenes":__import__("os").path.exists("agent/src/mc55_scenes.py"),"host_cases":__import__("os").path.exists("agent/src/mse_cases.py"),"host_silent":"silent senses mind desk" in open("agent/src/mc55_bench.py").read()}))' "$where" "$out")"
+  printf 'DEBUG bench probe (%s):\n%s\n' "$where" "$out" >&2
 }
 # #endregion
 
