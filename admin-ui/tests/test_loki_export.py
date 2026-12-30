@@ -440,6 +440,10 @@ class DashboardContractTests(unittest.TestCase):
         self.assertIn("/patient", dash)
         self.assertIn('id="examples-link"', dash)
         self.assertIn("/examples", dash)
+        patient = dash[dash.index('id="patient-link"') : dash.index("Open /patient")]
+        examples = dash[dash.index('id="examples-link"') : dash.index("Open /examples")]
+        self.assertIn('target="_blank"', patient)
+        self.assertIn('target="_blank"', examples)
 
     def test_loki_lookback_and_grpc_sizes(self):
         loki = (ROOT / "obs" / "loki.yml").read_text(encoding="utf-8")
