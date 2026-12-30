@@ -6,6 +6,12 @@ server:
   http_listen_port: 3100
   grpc_listen_port: 9096
   log_level: warn
+  # Admin export pages of 5000 lines can be 4–5 MB. Loki's in-process
+  # frontend drops them at the 4 MiB default (ResourceExhausted) and the
+  # HTTP client waits the 30 s timeout. 64 MiB lets a full page through.
+  # Recreate Loki after this change.
+  grpc_server_max_recv_msg_size: 67108864
+  grpc_server_max_send_msg_size: 67108864
 
 common:
   instance_addr: 0.0.0.0

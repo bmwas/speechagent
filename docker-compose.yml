@@ -1,7 +1,7 @@
 # GPU server only: docker compose up -d --build
 # Ports are offset from msestream (5173/7860/7880/3000/3100 stay with MSE).
 # speechagent: UI :6173/patient, agent :8860, LiveKit :8880-8882 + UDP 51000-51100,
-# vLLM :8199, Grafana :3300, Loki :3310.
+# vLLM :8199, Grafana :3300, Loki :3310, admin-ui :3390.
 name: speechagent
 
 x-logging: &default-logging
@@ -31,6 +31,31 @@ services:
       - ./obs/promtail.yml:/etc/promtail/config.yml:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
     depends_on: [loki]
+    logging: *default-logging
+    restart: unless-stopped
+
+  admin-ui:
+    build:
+      context: ./admin-ui
+      dockerfile: Dockerfile
+    ports: ["${ADMIN_PORT:-3390}:8090"]
+    environment:
+      LOKI_URL: ${LOKI_URL:-http://loki:3100}
+      LOKI_EXPORT_QUERY: ${LOKI_EXPORT_QUERY:-}
+      PORT: "8090"
+    depends_on: [loki]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
     logging: *default-logging
     restart: unless-stopped
 

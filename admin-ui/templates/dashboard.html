@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>speechagent Admin – Loki export</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0d1016;
+      --fg: #e7eaf0;
+      --muted: #9aa3b2;
+      --bus: #ff8a5c;
+      --ada: #2fd0d6;
+      --card: #151a24;
+      --border: #242b37;
+      --info: #5c7fa8;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--fg); }
+    body {
+      font-family: "IBM Plex Sans", system-ui, sans-serif;
+      line-height: 1.5;
+    }
+    .header {
+      border-bottom: 1px solid var(--border);
+      padding: 1rem 1.5rem;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+    .eyebrow {
+      font-family: ui-monospace, monospace;
+      font-size: 12px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--bus);
+      margin: 0;
+    }
+    h1 { font-size: 1.4rem; margin: 0.2rem 0 0; }
+    .header a { color: var(--ada); text-decoration: none; font-size: 0.9rem; }
+    .header a:hover { text-decoration: underline; }
+    .main { max-width: 720px; margin: 0 auto; padding: 2rem 1.5rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1.35rem 1.4rem;
+    }
+    h2 { font-size: 1.1rem; margin: 0 0 0.6rem; }
+    .muted { color: var(--muted); margin: 0 0 0.7rem; }
+    .mono { font-family: ui-monospace, monospace; font-size: 0.88em; }
+    .card-links { display: flex; flex-wrap: wrap; gap: 0.55rem; margin-top: 1rem; }
+    .card-links a {
+      display: inline-block;
+      font-size: 0.88rem;
+      font-weight: 600;
+      padding: 0.5rem 0.95rem;
+      border-radius: 8px;
+      text-decoration: none;
+    }
+    .card-links a.secondary { background: var(--bus); color: #1a120e; }
+    .card-links a.secondary:hover { filter: brightness(1.08); }
+    .card-links a.split-export {
+      background: var(--info);
+      color: #fff;
+    }
+    .card-links a.split-export:hover { background: #4d6e94; color: #fff; }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div>
+      <p class="eyebrow">speechagent</p>
+      <h1>Admin</h1>
+    </div>
+    <a id="grafana-link" href="http://127.0.0.1:3300">Grafana :3300</a>
+  </header>
+  <main class="main">
+    <section class="card">
+      <h2>Loki logs</h2>
+      <p class="muted">Export all Loki logs downloads every stream Promtail keeps for <span class="mono">{compose_project="speechagent"}</span> from the 24h lookback. The file is <span class="mono">.ndjson.txt</span> so Drive can open it as text.</p>
+      <p class="muted">Export split loki logs downloads one zip. Inside are the same logs as <span class="mono">.ndjson.txt</span> files of at most 9.99 MB each. Upload an inner text file, not the zip, if Drive must read it.</p>
+      <p class="muted"><span class="mono">docker compose down</span> still wipes <span class="mono">./logs</span>.</p>
+      <div class="card-links">
+        <a href="/api/logs/export" class="secondary" id="export-loki-btn">Export all Loki logs</a>
+        <a href="/api/logs/export-zip" class="split-export" id="export-loki-split-btn">Export split loki logs</a>
+      </div>
+    </section>
+  </main>
+  <script>
+    document.getElementById("grafana-link").href =
+      "http://" + location.hostname + ":3300";
+  </script>
+</body>
+</html>

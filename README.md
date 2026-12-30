@@ -143,6 +143,7 @@ Browser  https://<GPU-LAN>:6173/patient
                     RTX 6000 Ada 48 GB (device 1)  — one backend at a time
 
 stdout SA_TRACE  -->  Promtail  -->  Loki (:3310)  -->  Grafana (:3300)
+                                                     -->  Admin UI (:3390)
 ```
 
 msestream keeps `:5173` / `:7860` / `:7880` / `:3000` / `:3100`. This stack uses the offsets above so both can listen at once. They still **share Ada GPU 1** — two omni models can OOM.
@@ -156,6 +157,7 @@ msestream keeps `:5173` / `:7860` / `:7880` / `:3000` / `:3100`. This stack uses
 | `agent` | Joins the room as a bot, streams A/V into the model, publishes speech back. |
 | `frontend` | Same capture-ui mux as msestream, on **:6173** host network, SPA at `/patient`, proxies `/api` and `/rtc` to loopback. |
 | `loki` / `promtail` / `grafana` | Log pipeline. Anonymous Grafana Admin. |
+| `admin-ui` | Download all Loki logs as `.ndjson.txt` (and a 9.99 MB-split zip). Anonymous on `:3390`. |
 | `gpu-stats` | Host `nvidia-smi` sampler (query only, no VRAM). `SA_TRACE gpu.sample` / `gpu.summary` / `gpu.verdict` → Grafana **Ada GPU**. |
 | `log-collector` | Copies container stdout into `./logs/*.log`. |
 | `log-janitor` | On `compose down` (SIGTERM), deletes everything under `./logs/`. |
@@ -172,7 +174,7 @@ That one command:
 4. Pins vLLM to the Ada GPU (`ADA_GPU_INDEX`, default host index **1**)
 5. Downloads HuggingFace weights into `./models` (kept across `down`)
 6. Starts LiveKit on host network so ICE/TURN advertise `MSE_LAN_IP`
-7. Starts Promtail → Loki → Grafana; `log-collector` copies stdout into `./logs`
+7. Starts Promtail → Loki → Grafana → admin-ui (`:3390`); `log-collector` copies stdout into `./logs`
 8. On `docker compose down`, `log-janitor` **deletes `./logs`** (weights stay)
 
 Do **not** run Compose on a laptop or any host without the Ada GPU.
@@ -233,6 +235,7 @@ Open from a **laptop on the LAN** (not `127.0.0.1` of the GPU box):
   - **Agent traces** — `SA_TRACE` events (`duplex.*`, `mc55.*`, barge-in, video.frame)
   - **Realtime stream** — duplex (`duplex.video_attach` → `duplex.first_audio`), Qwen (`qwen.video_frame` → `qwen.request` → `qwen.first_audio`), or MiniCPM-o 5.5 (`mc55.session_open` → `mc55.unit` → `mc55.first_audio`) then playout (`lane=stream`)
   - **Ada GPU** — VRAM / util / power over time plus sampler-computed 1m/5m/15m avg, p50, p95, peak, min headroom, duty cycle (`/d/speechagent-gpu`)
+- Admin: `http://<MSE_LAN_IP>:3390` — **Export all Loki logs** (`.ndjson.txt`) or **Export split loki logs** (zip of `.ndjson.txt` parts, each at most 9.99 MB). 24h lookback. Grafana Explore is capped at 5000 lines; this dump pages past that. `docker compose down` still wipes `./logs`.
 
 msestream `/patient` stays at `:5173`. This agent is `:6173`.
 
@@ -496,6 +499,7 @@ speechagent/
   docker-compose.minicpm55.yml  extra 5.5 services, layered by mc55.sh
   docs/MINICPM55.md           5.5 bring-up and tests on the Ada
   obs/                        Loki, Promtail, Grafana, janitor
+  admin-ui/                   Loki export dashboard (`:3390`)
 ```
 
 ## Ports
@@ -505,6 +509,7 @@ speechagent/
 | 6173 TCP | Capture UI: HTTP 308 → HTTPS `/patient`, plus `/api` and `/rtc` |
 | 3300 TCP | Grafana |
 | 3310 TCP | Loki |
+| 3390 TCP | Admin Loki export dashboard |
 | 8860 TCP | Agent token/health (host network) |
 | 8880–8882 | LiveKit signaling / TCP media / TURN |
 | 51000–51100 UDP | LiveKit WebRTC |
@@ -556,6 +561,8 @@ See [`.env`](.env). Important knobs:
 | `STREAM_TRACE_PERIOD_S` | `1` | Aggregation window for mic/append/delta meters |
 | `REF_AUDIO_PATH` | empty | MiniCPM voice clone WAV. Empty uses the snapshot `assets/HT_ref_audio.wav` (required by v0.30.0 duplex). |
 | `QWEN_SPEAKER` | `Chelsie` | Qwen built-in voice |
+| `ADMIN_PORT` | `3390` | Admin Loki export dashboard. Compose default; no `.env` change required. |
+| `LOKI_URL` | `http://loki:3100` | Loki query URL for admin-ui (bridge DNS). Override only if Loki is elsewhere. |
 
 ## Troubleshooting
 
@@ -580,6 +587,7 @@ See [`.env`](.env). Important knobs:
 | Qwen `qwen.request skipped=no_frames` | Camera never produced a JPEG. Check `video.frame` and `QWEN_VIDEO_FPS`. Server `video.query` with an empty buffer returns `No frames buffered`. |
 | `Available KV cache memory: 0.0 GiB` | GPU not visible in StageEngineCoreProc, or Ada full. Recreate `model-server` after pull. Confirm `runtime: nvidia` and `CUDA_VISIBLE_DEVICES=0`. Free Ada VRAM (`nvidia-smi` on the GPU box). |
 | Grafana empty / wrong stack | Open **http://10.4.7.193:3300**, not msestream `:3000`. Filter `{compose_project="speechagent"}`. |
+| Need every Loki line as a file | Grafana Explore stops at 5000 lines. Open **http://10.4.7.193:3390** (same host as Grafana `:3300`) and use **Export all Loki logs** (`.ndjson.txt`) or **Export split loki logs** (zip, 9.99 MB parts). Retention is 24h. |
 | Ada GPU dashboard empty | Recreate **gpu-stats** (and Grafana if the **Ada GPU** link is missing). `docker compose logs gpu-stats` should show `gpu-stats hello` then a `gpu.summary` line every 30 s. Query-only `nvidia-smi` — it does not take VRAM. |
 | Logs still on disk after down | `docker compose logs log-janitor`. The janitor needs 20 s grace. Then `ls logs/`. |
 | Ada not used | `nvidia-smi` on the GPU box — compose `device_ids: ["1"]`. Inside the container `CUDA_VISIBLE_DEVICES=0`. |
