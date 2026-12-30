@@ -21,6 +21,12 @@ type LiveData = {
   // Native MiniCPM
   kv?: number;
   cost_all_ms_p50?: number;
+  // MiniCPM-o 5.5
+  mode?: string;
+  frames_per_s?: number;
+  lag_units?: number;
+  tool_calls?: number;
+  barges?: number;
   // Common
   ring_ms?: number;
   mic_age_ms?: number;
@@ -122,6 +128,15 @@ export default function FloorMetrics({ connected, room }: Props) {
     if (live.cost_all_ms_p50 != null && live.cost_all_ms_p50 >= 0)
       chips.push({ label: "p50", value: `${live.cost_all_ms_p50}ms` });
     if (live.buf_ms != null) chips.push({ label: "buf", value: `${live.buf_ms}ms` });
+  } else if (backend === "minicpm55") {
+    if (live.mode) chips.push({ label: "mode", value: live.mode });
+    if (live.kv != null && live.kv > 0) chips.push({ label: "memory", value: live.kv });
+    if (live.cost_all_ms_p50 != null && live.cost_all_ms_p50 >= 0)
+      chips.push({ label: "per second", value: `${live.cost_all_ms_p50}ms` });
+    if (live.frames_per_s != null) chips.push({ label: "frames/s", value: live.frames_per_s });
+    if (live.lag_units != null && live.lag_units > 1) chips.push({ label: "behind", value: `${live.lag_units}s` });
+    if (live.tool_calls) chips.push({ label: "tools", value: live.tool_calls });
+    if (live.barges) chips.push({ label: "barge-ins", value: live.barges });
   } else {
     // MiniCPM vLLM
     if (live.turn_waiting != null) chips.push({ label: "turn", value: live.turn_waiting ? "wait" : "ok" });

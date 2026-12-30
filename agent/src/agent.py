@@ -10,6 +10,7 @@ import time
 from audio import ClockedPlayout, LinearResampler, MODEL_RATE
 from barge_in import make_vad
 from duplex_model import MiniCPMDuplexEngine
+from minicpm55 import MiniCPM55Engine
 from livekit_room import LiveKitBotRoom, cancel_task_robust
 from native_minicpm import NativeMiniCPMEngine
 from qwen_omni import QwenOmniEngine
@@ -19,6 +20,7 @@ from trace import RateLimiter, StreamMeter, hires_enabled, set_session_id, set_t
 from video import FrameSampler
 from voices import DEFAULT_VOICE_ID, asset_path, resolve_voice
 from qwen_speakers import default_qwen_speaker_id, resolve_qwen_speaker
+from voices55 import resolve as resolve_voice55
 
 LOG = logging.getLogger("agent")
 
@@ -74,14 +76,19 @@ class SpeechSession:
         prompt = system_prompt()
         backend = (os.environ.get("MODEL_BACKEND") or "vllm").strip().lower()
         self.native = backend == "native"
+        self.v55 = backend == "minicpm55"
         if self.native and not self.minicpm:
             raise RuntimeError(
                 "MODEL_BACKEND=native requires MODEL_NAME containing 'minicpm'. "
                 "Qwen is vLLM-only. Set MODEL_BACKEND=vllm or "
                 "MODEL_NAME=openbmb/MiniCPM-o-4_5."
             )
-        self.engine: MiniCPMDuplexEngine | QwenOmniEngine | NativeMiniCPMEngine
-        if self.minicpm:
+        self.engine: MiniCPMDuplexEngine | QwenOmniEngine | NativeMiniCPMEngine | MiniCPM55Engine
+        if self.v55:
+            # Its prompt comes from MC55_PROMPT_FILE; AGENT_SYSTEM_PROMPT was written for 4.5.
+            self.voice_id = resolve_voice55(voice_id).id
+            self.engine = MiniCPM55Engine(voice_id=self.voice_id)
+        elif self.minicpm:
             # MiniCPM: validate against WAV catalog
             spec = resolve_voice(voice_id or DEFAULT_VOICE_ID)
             self.voice_id = spec.id
@@ -103,6 +110,9 @@ class SpeechSession:
             _env_float("MINICPM_VAD_STOP_SECS", 1.2)
             if self.minicpm
             else _env_float("VAD_STOP_SECS", 0.80)
+        )
+        self.path = (
+            "minicpm55" if self.v55 else "native" if self.native else "minicpm" if self.minicpm else "qwen"
         )
         self.vad = make_vad(stop_secs=vad_stop)
         self.playout = ClockedPlayout()
@@ -154,7 +164,7 @@ class SpeechSession:
             "session.open",
             room=self.room_id,
             model=self.model_name,
-            path="native" if self.native else ("minicpm" if self.minicpm else "qwen"),
+            path=self.path,
             voice_id=self.voice_id,
             vad_backend=getattr(self.vad, "backend", "energy"),
             vad_stop_secs=self.vad.stop_secs,
@@ -185,7 +195,7 @@ class SpeechSession:
                 "speech",
                 "session.brain_ready",
                 model=self.model_name,
-                path="native" if self.native else ("minicpm" if self.minicpm else "qwen"),
+                path=self.path,
                 voice_id=self.voice_id,
             )
         except Exception as exc:
@@ -271,7 +281,8 @@ class SpeechSession:
                 ring_ms=round(self.playout.ring_ms, 1),
                 engine_ready=bool(getattr(self.engine, "ready", False)),
             )
-            if occupying:
+            # MC55_BARGE=model leaves stopping to the model, so a "mm-hm" does not cut it off.
+            if occupying and getattr(self.engine, "client_barge_in", True):
                 await self.engine.interrupt()
                 self.playout.clear()
                 if self.bot is not None:
@@ -324,6 +335,9 @@ class SpeechSession:
             trace_dbg("speech", "audio.chunk", rms=self.vad.last_rms, edge=edge, bytes=len(pcm16), is_speech=is_speech)
 
     async def _on_video(self, raw: bytes, size: tuple[int, int], fmt: str, identity: str) -> None:
+        if self.v55:
+            self.engine.offer_frame(raw, size, fmt)  # keeps every frame; grids are built per second
+            return
         jpeg = self.frames.offer(raw, size, fmt)
         if jpeg:
             await self.engine.push_image(jpeg)
@@ -437,7 +451,7 @@ class SpeechSession:
                 fields = dict(snap)
                 fields.update(
                     {
-                        "path": "native" if self.native else ("minicpm" if self.minicpm else "qwen"),
+                        "path": self.path,
                         "vad_backend": getattr(self.vad, "backend", "energy"),
                         "humans": len(self._humans),
                         "brain_started": self._brain_started,

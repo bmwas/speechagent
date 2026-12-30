@@ -1,6 +1,6 @@
 # Real-Time Omni Speech Agent
 
-Talk to **MiniCPM-o 4.5** or **Qwen3-Omni-30B-A3B** in the browser. The agent hears you, sees your camera, and answers in speech over LiveKit. Inference runs on the remote **RTX 6000 Ada (48 GB, CUDA index 1)**. (Qwen2.5-Omni is text-realtime only — vLLM-Omni does not stream its audio — so the realtime Qwen path is Qwen3-Omni.)
+Talk to **MiniCPM-o 4.5**, **MiniCPM-o 5.5**, or **Qwen3-Omni-30B-A3B** in the browser. The agent hears you, sees your camera, and answers in speech over LiveKit. Inference runs on the remote **RTX 6000 Ada (48 GB, CUDA index 1)**. (Qwen2.5-Omni is text-realtime only — vLLM-Omni does not stream its audio — so the realtime Qwen path is Qwen3-Omni.) MiniCPM-o 5.5 is a 4-bit GGUF full-duplex path started with `scripts/mc55.sh`; it leaves `.env` alone.
 
 Everything starts and stops with Docker Compose. Grafana shows every agent action. `docker compose down` **deletes all logs**.
 
@@ -76,6 +76,58 @@ First vLLM-Omni Qwen path that actually held a spoken conversation on Ada. Resto
 
 Bring it up on Ada: `docker compose --profile vllm up -d --build`. Recreate **model-server** after any `qwen3_omni.yaml` change; recreate **agent** after client changes.
 
+## MiniCPM-o 5.5 (4-bit GGUF, full duplex)
+
+llama.cpp-omni serving `openbmb/MiniCPM-o-5_5-gguf` on one Ada. True full duplex: one unit a second, both directions. `tools` mode thinks and calls tools beside speech; `plain` mode is speech only. Details and the scripted tests: [docs/MINICPM55.md](docs/MINICPM55.md).
+
+**Stack (Ada)**
+
+- `MODEL_BACKEND=minicpm55` + `COMPOSE_PROFILES=minicpm55` + `MODEL_BASE_URL=http://127.0.0.1:22455`, set by [`minicpm55.env`](minicpm55.env). Do **not** put these in `.env`.
+- Engine: llama.cpp-omni at pin `0f7114f0`, CUDA arch 89, default quant **`Q4_K_M`** (~21 GB file). `Q8_0` is tight on 48 GB.
+- Supervisor `:22455` (`/health`, `/config`); engine websocket `:22456/backend`. Both bind loopback only.
+- LiveKit is still the only browser/media path. The patient page is the usual `https://<MSE_LAN_IP>:6173/patient`.
+- Voices: seven SophonV2 recordings copied from msestream (`prentiss` default). The engine loads **one voice at start**; a change reloads it (a minute or two).
+- Camera: the engine takes one picture per second. `MC55_VIDEO_STACK=1|4|9` packs that many frames into the picture. Default stack 4, detail `low`.
+- VAD: `VAD_BACKEND=silero`. Default barge-in is client-side (`MC55_BARGE=client`): silence the speaker as soon as the patient talks.
+
+**5.5 knobs (in `minicpm55.env`)**
+
+| Knob | Value | Why |
+|---|---|---|
+| `MC55_QUANT` | `Q4_K_M` | Fits the 48 GB Ada. `Q8_0` needs `MC55_CTX=32768` and a new `setup`. |
+| `MC55_CTX` | `131072` | Visit memory in tokens (~15 min with camera). Lower if load OOMs. |
+| `MC55_MODE` | `tools` | Thinking + tools beside speech. `plain` is speech only. |
+| `MC55_VOICE` | `prentiss` | First start only. After that the page or `scripts/mc55.sh voice` decides. |
+| `MC55_VIDEO_STACK` | `4` | Frames packed into the one picture the engine takes each second. |
+| `MC55_VIDEO_DETAIL` | `low` | 64 vision tokens a second in total. `high` is slower. |
+| `MC55_PICTURE_PREP` | `cpu` | Proven resize path. `gpu` is newer. |
+| `MC55_BARGE` | `client` | `model` lets the model stop itself (slower; "mm-hm" should not cut it off). |
+| `PLAYOUT_START_MS` / `PLAYOUT_REBUFFER_MS` | `250` / `250` | Speech arrives in one-second pieces. |
+
+Bring it up on Ada (GPU box only). `.env` stays on the current Qwen/4.5 values; `mc55.sh` layers `minicpm55.env`:
+
+```bash
+cd /opt/speechagent
+scripts/mc55.sh check                         # looks, changes nothing
+scripts/mc55.sh setup /path/to/msestream      # once: build, ~25 GB download, copy the 7 SophonV2 voices
+# stop SophonV2 / other Ada users when no visit is open
+scripts/mc55.sh voices                        # once: prepare voices, needs ~6 GB free on the Ada
+scripts/mc55.sh up                            # clears the Ada (asks first), loads, prints the page address
+```
+
+Then open `https://<MSE_LAN_IP>:6173/patient` from a laptop on the LAN. Grafana **Agent traces** should show `mc55.engine.ready`, then `mc55.session_open` → `mc55.unit` → `mc55.first_audio`. **Ada GPU** is the 48 GB fit check.
+
+```bash
+scripts/mc55.sh status                        # engine /health + compose ps
+scripts/mc55.sh logs                          # engine + agent; full engine log is models/minicpm55/logs/engine.log
+scripts/mc55.sh mode tools|plain
+scripts/mc55.sh voice prentiss
+scripts/mc55.sh test                          # scripted tests; close the page first
+scripts/mc55.sh down                          # stop 5.5 and name what was running before
+```
+
+Going back to Qwen/4.5: `scripts/mc55.sh down`, then `docker compose up -d --build`. The Ada holds **one** of these models at a time.
+
 ## Architecture
 
 ```
@@ -86,6 +138,7 @@ Browser  https://<GPU-LAN>:6173/patient
                          Python agent (:8860)
                               |
                    vLLM-Omni (:8199)  OR  MiniCPM-o-Demo worker (:22400)
+                   OR MiniCPM-o 5.5 llama.cpp-omni (:22455/:22456)
                               |
                     RTX 6000 Ada 48 GB (device 1)  — one backend at a time
 
@@ -99,6 +152,7 @@ msestream keeps `:5173` / `:7860` / `:7880` / `:3000` / `:3100`. This stack uses
 | `livekit` | Self-hosted SFU. Host network so ICE/TURN advertise the GPU LAN IP. |
 | `model-server` | `vllm/vllm-omni:v0.30.0` (prebuilt, includes flash-attn). Pinned to Ada GPU. Profile **`vllm`**. |
 | `minicpm-worker` | OpenBMB MiniCPM-o-Demo PyTorch worker (`/v1/worker/duplex`). Profile **`native`**. Not started with vLLM. |
+| `minicpm55-engine` | llama.cpp-omni + supervisor for MiniCPM-o 5.5 GGUF. Profile **`minicpm55`**, started by `scripts/mc55.sh`. Not started with vLLM or native. |
 | `agent` | Joins the room as a bot, streams A/V into the model, publishes speech back. |
 | `frontend` | Same capture-ui mux as msestream, on **:6173** host network, SPA at `/patient`, proxies `/api` and `/rtc` to loopback. |
 | `loki` / `promtail` / `grafana` | Log pipeline. Anonymous Grafana Admin. |
@@ -108,7 +162,7 @@ msestream keeps `:5173` / `:7860` / `:7880` / `:3000` / `:3100`. This stack uses
 
 ## What Compose does
 
-On the GPU server, **`docker compose up -d --build` is the entire install**. You do not install Python, Node, vLLM, LiveKit, or model weights on the host.
+On the GPU server, **`docker compose up -d --build` is the entire install** for the default Qwen/vLLM stack (and for native 4.5 with `--profile native`). You do not install Python, Node, vLLM, LiveKit, or model weights on the host. MiniCPM-o 5.5 uses `scripts/mc55.sh` instead; see [MiniCPM-o 5.5](#minicpm-o-55-4-bit-gguf-full-duplex).
 
 That one command:
 
@@ -131,7 +185,7 @@ Do **not** run Compose on a laptop or any host without the Ada GPU.
 - `HUGGINGFACE_TOKEN` already in the GPU-box `~/.bashrc` — Compose passes it through (do not paste the token into `.env`)
 - From a laptop you only open the HTTPS UI
 
-VRAM: MiniCPM-o 4.5 ~12–20 GB on vLLM, ~21.5 GB on the native PyTorch worker; Qwen3-Omni-30B-A3B 4-bit ~18 GB thinker + BF16 talker/code2wav (~0.85 of the card). The 48 GB Ada holds one of these, not two.
+VRAM: MiniCPM-o 4.5 ~12–20 GB on vLLM, ~21.5 GB on the native PyTorch worker; Qwen3-Omni-30B-A3B 4-bit ~18 GB thinker + BF16 talker/code2wav (~0.85 of the card); MiniCPM-o 5.5 Q4_K_M ~21 GB weights plus KV (default `MC55_CTX=131072`). The 48 GB Ada holds one of these, not two.
 
 ## Run on the GPU server
 
@@ -176,8 +230,8 @@ Open from a **laptop on the LAN** (not `127.0.0.1` of the GPU box):
 - Click **Connect**, allow camera + mic, headphones on, talk
 - Grafana: `http://<MSE_LAN_IP>:3300` (anonymous Admin). **Not** msestream `:3000`.
   - **Agent logs** (home dashboard) — model-server KV/CUDA errors + per-service stdout
-  - **Agent traces** — `SA_TRACE` events (`duplex.*`, barge-in, video.frame)
-  - **Realtime stream** — duplex (`duplex.video_attach` → `duplex.first_audio`) or Qwen (`qwen.video_frame` → `qwen.request` → `qwen.first_audio`) then playout (`lane=stream`)
+  - **Agent traces** — `SA_TRACE` events (`duplex.*`, `mc55.*`, barge-in, video.frame)
+  - **Realtime stream** — duplex (`duplex.video_attach` → `duplex.first_audio`), Qwen (`qwen.video_frame` → `qwen.request` → `qwen.first_audio`), or MiniCPM-o 5.5 (`mc55.session_open` → `mc55.unit` → `mc55.first_audio`) then playout (`lane=stream`)
   - **Ada GPU** — VRAM / util / power over time plus sampler-computed 1m/5m/15m avg, p50, p95, peak, min headroom, duty cycle (`/d/speechagent-gpu`)
 
 msestream `/patient` stays at `:5173`. This agent is `:6173`.
@@ -187,6 +241,8 @@ Stop (this **wipes `./logs`**, keeps `./models`):
 ```bash
 docker compose down
 ```
+
+If MiniCPM-o 5.5 is the running backend, stop it with `scripts/mc55.sh down` so the layered compose file is included. Then `docker compose up -d --build` brings Qwen/4.5 back.
 
 ## Compose commands (GPU server only)
 
@@ -200,6 +256,7 @@ docker compose down
 | `docker compose logs -f gpu-stats` | Ada VRAM/util samples + rolling avg/p95/peak/headroom verdicts |
 | `docker compose logs -f model-server` | vLLM-Omni / weight download |
 | `docker compose logs -f minicpm-worker` | Native PyTorch worker (profile `native`) |
+| `scripts/mc55.sh up` / `status` / `logs` / `down` | MiniCPM-o 5.5 layered stack (leaves `.env` alone) |
 | `docker compose logs -f livekit` | SFU / ICE |
 | `docker compose restart agent` | Bounce the bot without unloading weights |
 | `docker compose up -d --build model-server agent` | Reload after changing `MODEL_NAME` |
@@ -207,7 +264,7 @@ docker compose down
 
 ## Switch models / backends
 
-`COMPOSE_PROFILES` and `MODEL_BACKEND` must match. **Never set both `vllm` and `native`** — Ada cannot hold both.
+`COMPOSE_PROFILES` and `MODEL_BACKEND` must match. **Never set both `vllm` and `native`** — Ada cannot hold both. MiniCPM-o 5.5 is a third exclusive backend: start it with `scripts/mc55.sh`, not by editing `.env`.
 
 vLLM-Omni MiniCPM duplex (default):
 
@@ -250,6 +307,17 @@ docker compose up -d --build minicpm-worker agent
 python3 scripts/native_probe.py --wav /path/to/16k_mono.wav --url http://127.0.0.1:22400
 ```
 
+MiniCPM-o 5.5 (4-bit GGUF, full duplex, tools, up to 9 camera frames a second). Own layer; `.env` is not edited. Full sequence: [MiniCPM-o 5.5](#minicpm-o-55-4-bit-gguf-full-duplex) and [docs/MINICPM55.md](docs/MINICPM55.md).
+
+```bash
+scripts/mc55.sh check
+scripts/mc55.sh setup /path/to/msestream
+scripts/mc55.sh voices
+scripts/mc55.sh up
+# page: https://<MSE_LAN_IP>:6173/patient
+scripts/mc55.sh down
+```
+
 `VAD_BACKEND=silero` (default) uses LiveKit’s bundled Silero VAD for barge-in / turn edges on every backend. `VAD_BACKEND=energy` is the old RMS hangover detector.
 
 ## Voices
@@ -258,9 +326,11 @@ python3 scripts/native_probe.py --wav /path/to/16k_mono.wav --url http://127.0.0
 
 **Qwen3-Omni-30B-A3B** has built-in speakers: `Chelsie` (female) and `Ethan` (male). Set `QWEN_SPEAKER`. No reference WAV. (The `/v1/video/chat/stream` `session.config` has no speaker field in this build, so `QWEN_SPEAKER` is logged by the agent; `Chelsie` is the model default.)
 
+**MiniCPM-o 5.5** uses the seven SophonV2 recordings (`prentiss`, `topeka`, `eyre`, `lyra`, `clara`, `lawton`, `maddux`) plus the model's bundled voice. `scripts/mc55.sh setup` copies them from msestream and checks hashes; `scripts/mc55.sh voices` builds `prompt_cache.gguf`. Pick a voice on `/patient` or with `scripts/mc55.sh voice NAME`. One voice is loaded at a time.
+
 ## How conversation stays real-time
 
-This is a **native omni** path, not ASR → LLM → TTS. vLLM MiniCPM, native MiniCPM, and Qwen use different sockets. They cannot share one.
+This is a **native omni** path, not ASR → LLM → TTS. vLLM MiniCPM, native MiniCPM, Qwen, and MiniCPM-o 5.5 use different sockets. They cannot share one.
 
 **MiniCPM-o 4.5 via vLLM-Omni** — duplex (`/v1/realtime?duplex=1`):
 
@@ -298,7 +368,15 @@ Ada checklist (GPU box only — this laptop cannot load the 21 GB worker):
 - VAD stop (150 ms start / 800 ms stop) sends `video.query`. Speech streams back on `response.output_audio.delta`.
 - Wire frames are JPEG because that is vllm-omni's video-stream transport. The session is a video buffer, not a still we chose. The agent never sends `image_url`.
 
-**Both:**
+**MiniCPM-o 5.5 via llama.cpp-omni** — `/backend` websocket (no vLLM, no OpenBMB 4.5 worker):
+
+- Same LiveKit mic/camera path. The agent sends **one unit a second** (16 kHz audio plus one picture) whether or not anyone is speaking. Speech comes down at the same time. There is **no turn commit**.
+- Camera frames are kept as they arrive. Each second the client packs `MC55_VIDEO_STACK` frames (1, 4, or 9) into the one picture the engine accepts.
+- `tools` mode: thinking and tool calls run beside speech. `plain` mode: speech only. Mode and voice are chosen at engine start.
+- Barge-in: default `MC55_BARGE=client` flushes LiveKit playout on Silero start, same as the other backends. `MC55_BARGE=model` leaves stopping to the model.
+- Grafana: `mc55.engine.ready` → `mc55.session_open` → `mc55.unit` 1 Hz → `mc55.first_audio` → `playout.first_frame`. Verbose llama.cpp output is `models/minicpm55/logs/engine.log`, not Loki.
+
+**All backends:**
 
 - Model speech is **streamed out as it is generated**: each audio delta is decoded immediately, resampled, and clocked into LiveKit at **20 ms**. The agent never waits for a full WAV.
 - LiveKit `AudioSource` queue is **120 ms** (shallow) so barge-in is tens of ms, not seconds.
@@ -365,6 +443,15 @@ Promtail parses the prefix, labels `agent` + `event` + `lane`, and stores `sessi
 | `qwen.video_frame` | Live `video.frame` sent into the server buffer |
 | `qwen.frames_consumed` | Server sampled this query's frames |
 | `qwen.request` / `qwen.first_audio` / `qwen.sse` / `qwen.done` | `video.query` then streamed speech |
+| `mc55.session_open` / `mc55.session_closed` / `mc55.session_end` | MiniCPM-o 5.5 llama.cpp-omni session |
+| `mc55.unit` | 1 Hz audio+picture unit into the engine (rms, frames, lag) |
+| `mc55.first_audio` | Time-to-first-PCM of a turn (`latency_ms` from last user voice) |
+| `mc55.turn` | Turn closed (ttfa/ttft/gap/rtf/audio_ms, text clip) |
+| `mc55.barge` / `mc55.yielded` / `mc55.yield_timeout` / `mc55.talk_over` / `mc55.cut_in` | Interrupt / yield timing |
+| `mc55.think` / `mc55.tool_call` / `mc55.tool_result` / `mc55.tool_error` / `mc55.inject` | Tools-mode thinking and in-memory tools |
+| `mc55.reconnect` / `mc55.open_retry` / `mc55.warning` | Engine drop, camera late, or engine warning |
+| `mc55.engine.loading` / `mc55.engine.ready` / `mc55.engine.down` / `mc55.engine.failed` | Supervisor load/VRAM/fail (`agent=mc55-engine`). Verbose llama.cpp-omni output stays in `models/minicpm55/logs/engine.log`, not Loki |
+| `error.mc55_event` / `error.mc55_reopen` / `error.mc55_unit` | 5.5 client parse / reopen / unit-loop errors |
 | `playout.push` / `playout.first_frame` / `playout.underrun` / `playout.block` / `playout.clear` | Speaker path |
 | `video.frame` | JPEG encoded for the active engine (1 fps MiniCPM, 5 fps Qwen) |
 | `voice.ref_loaded` | Which WAV / Qwen speaker |
@@ -390,6 +477,9 @@ speechagent/
     video.py                  RGB → JPEG sampler
     barge_in.py               Silero (LiveKit) or energy VAD + echo-aware interrupt
     native_minicpm.py         OpenBMB `/v1/worker/duplex` client
+    minicpm55.py              MiniCPM-o 5.5 llama.cpp-omni `/backend` client
+    frame_stack.py            1/4/9 camera frames per 1 s unit
+    voices55.py               SophonV2 voice catalog for 5.5
     trace.py                  SA_TRACE JSON
     logging_setup.py          LOG_LEVEL, quiet WebRTC loggers
   frontend/                   Vite + React + serve.mjs HTTPS mux (`/patient`)
@@ -401,6 +491,10 @@ speechagent/
   third_party/MiniCPM-o-Demo  OpenBMB submodule (optional on the host)
   scripts/ensure-minicpm-demo.sh  Fill the submodule, or clone the pinned SHA
   scripts/native_probe.py     Worker protocol smoke test (no LiveKit)
+  scripts/mc55.sh             MiniCPM-o 5.5 layered compose (leaves `.env` alone)
+  minicpm55/                  llama.cpp-omni engine, supervisor, voice builder
+  docker-compose.minicpm55.yml  extra 5.5 services, layered by mc55.sh
+  docs/MINICPM55.md           5.5 bring-up and tests on the Ada
   obs/                        Loki, Promtail, Grafana, janitor
 ```
 
@@ -416,6 +510,8 @@ speechagent/
 | 51000–51100 UDP | LiveKit WebRTC |
 | 8199 TCP | vLLM-Omni (profile `vllm`) |
 | 22400 TCP | MiniCPM-o-Demo worker (profile `native`) |
+| 22455 TCP | MiniCPM-o 5.5 supervisor `/health` (loopback, profile `minicpm55`) |
+| 22456 TCP | MiniCPM-o 5.5 llama.cpp-omni websocket (loopback) |
 
 ## Configuration
 
@@ -427,8 +523,8 @@ See [`.env`](.env). Important knobs:
 | `ADA_GPU_INDEX` | `1` | Host `nvidia-smi` index of the Ada 48 GB |
 | `FREE_ADA_GPU` | `1` | Stop other Ada GPU users before vLLM loads |
 | `MODEL_NAME` | `openbmb/MiniCPM-o-4_5` | Which omni weights to load |
-| `MODEL_BACKEND` | `vllm` | `vllm` = vLLM-Omni. `native` = OpenBMB PyTorch worker (MiniCPM only). |
-| `COMPOSE_PROFILES` | `vllm` | Must match `MODEL_BACKEND`. Never `vllm,native`. |
+| `MODEL_BACKEND` | `vllm` | `vllm` = vLLM-Omni. `native` = OpenBMB PyTorch worker (MiniCPM only). `minicpm55` is set by `minicpm55.env` via `scripts/mc55.sh`, not `.env`. |
+| `COMPOSE_PROFILES` | `vllm` | Must match `MODEL_BACKEND`. Never `vllm,native`. `minicpm55` is its own profile. |
 | `VAD_BACKEND` | `silero` | `silero` = LiveKit bundled Silero. `energy` = RMS hangover. |
 | `NATIVE_CHUNK_MS` | `1000` | Native duplex input unit size (OpenBMB 1 s float32). |
 | `NATIVE_SESSION_S` | `300` | Self-imposed native reconnect cap (KV bound). |
@@ -469,7 +565,7 @@ See [`.env`](.env). Important knobs:
 | Mic: `Could not start audio source` | Chrome Linux `"default"` device. Pick a real input in chrome://settings/content/microphone. |
 | Connect hangs / ICE failed | `MSE_LAN_IP` must be the GPU box address the laptop can ping. UDP 51000–51100 + 8882 open on the LAN. |
 | `room connection has timed out (signal)` | Browser never reached `wss://<GPU-LAN>:6173/rtc`. Open **https://10.4.7.193:6173/patient** (not the laptop IP). Recreate `livekit` + `frontend` (frontend is host-network so `/rtc` hits `127.0.0.1:8880`). Check Grafana frontend logs for `livekit ws`. |
-| Silent agent / `duplex.ws_retry` / `stream.drop_not_ready` | Model never serving. vLLM: Grafana vocoder errors or `0.0 GiB` KV on `:8199`. Native: `minicpm-worker` `/health` must show `model_loaded`; then `native.ws_open` → `native.session_created` → `native.append` → `native.first_audio`. Recreate the profile’s GPU service, then speak. Qwen: `qwen.video_frame` → `qwen.request` → `qwen.first_audio` → `playout.first_frame`. |
+| Silent agent / `duplex.ws_retry` / `stream.drop_not_ready` | Model never serving. vLLM: Grafana vocoder errors or `0.0 GiB` KV on `:8199`. Native: `minicpm-worker` `/health` must show `model_loaded`; then `native.ws_open` → `native.session_created` → `native.append` → `native.first_audio`. Recreate the profile’s GPU service, then speak. Qwen: `qwen.video_frame` → `qwen.request` → `qwen.first_audio` → `playout.first_frame`. 5.5: `curl -sS http://127.0.0.1:22455/health` must show `"ready": true`; then `mc55.session_open` → `mc55.unit` → `mc55.first_audio`. |
 | Qwen `error.qwen` `Query processing failed` / `Stage-1 has no live replica` | v0.30.0 talker dies on the first `video.query` (`prompt_token_ids is None`). The image is patched at start by `/deploy/patch_qwen_talker.py`. Recreate **model-server** (`docker compose --profile vllm up -d --force-recreate model-server`) and confirm Grafana shows `qwen talker patch ...: patched` (not `not found`). A dead stage-1 does not recover in-process. |
 | Qwen text (`Hello`) then silence / `codec ids empty after stripping boundary tokens` | **Qwen2.5-Omni over `/v1/video/chat/stream` cannot produce streaming audio** — the talker returns only boundary tokens and code2wav hangs. This is not a config bug; Qwen2.5-Omni audio in vLLM-Omni is turn-based blob-only. Use **Qwen3-Omni** (`MODEL_NAME=cyankiwi/Qwen3-Omni-30B-A3B-Instruct-AWQ-4bit`), which is the model this endpoint is built for. A hung turn still emits `qwen.stall` → `qwen.reconnect` after `QWEN_STALL_S` (12 s). Do not talk while stages load; wait for `qwen.ready`. |
 | `model-server` restart loop / port 8199 never listens / `max_num_batched_tokens (32768) is smaller than max_model_len (65536)` | Stage 2 (code2wav) must set `max_model_len: 32768`. The checkpoint default is 65536. Locked in `deploy/qwen3_omni.yaml` with tag **`qwen3-omni-working-2026-10-25`**. |
@@ -487,6 +583,11 @@ See [`.env`](.env). Important knobs:
 | Ada GPU dashboard empty | Recreate **gpu-stats** (and Grafana if the **Ada GPU** link is missing). `docker compose logs gpu-stats` should show `gpu-stats hello` then a `gpu.summary` line every 30 s. Query-only `nvidia-smi` — it does not take VRAM. |
 | Logs still on disk after down | `docker compose logs log-janitor`. The janitor needs 20 s grace. Then `ls logs/`. |
 | Ada not used | `nvidia-smi` on the GPU box — compose `device_ids: ["1"]`. Inside the container `CUDA_VISIBLE_DEVICES=0`. |
+| 5.5 `engine is not ready: failed` | `tail -50 models/minicpm55/logs/engine.log`. Supervisor events in Grafana: `mc55.engine.loading` / `mc55.engine.ready` / `mc55.engine.failed`. |
+| 5.5 out of memory while loading | Another program is on the Ada (`nvidia-smi`), or lower `MC55_CTX` in `minicpm55.env` and `scripts/mc55.sh up` again. Default quant is `Q4_K_M`. |
+| 5.5 page says it is loading a voice | Normal: one voice is loaded at a time; a change takes a minute or two. |
+| 5.5 "per second" on the page near or above 1000 ms | Engine cannot keep up: set `MC55_VIDEO_DETAIL=low`, then `MC55_VIDEO_STACK=1`, then `scripts/mc55.sh up`. |
+| Grafana has no `mc55.*` lines | Agent stdout uses `SA_TRACE`. Engine load/VRAM is `mc55.engine.ready`. Verbose llama.cpp-omni output is **not** in Loki — it is `models/minicpm55/logs/engine.log`. |
 
 ## References
 
@@ -499,4 +600,6 @@ See [`.env`](.env). Important knobs:
 - [LiveKit Silero VAD](https://docs.livekit.io/agents/logic/turns/vad/)
 - [OpenBMB MiniCPM-o-Demo](https://github.com/OpenBMB/MiniCPM-o-Demo)
 - [MiniCPM-o Realtime API](https://minicpmo45.modelbest.cn/docs/en/realtime-api/overview/)
+- [MiniCPM-o 5.5 collection](https://huggingface.co/collections/openbmb/minicpm-o-55) / [MiniCPM-o-5_5-gguf](https://huggingface.co/openbmb/MiniCPM-o-5_5-gguf)
+- [docs/MINICPM55.md](docs/MINICPM55.md) — 5.5 bring-up, knobs, and scripted tests on the Ada
 - Logging / GPU pin / `/patient` UI patterns from the local `msestream` stack

@@ -1,0 +1,121 @@
+# MiniCPM-o 5.5 as one more model to test. Layered over docker-compose.yml by scripts/mc55.sh:
+#   docker compose --env-file .env --env-file minicpm55.env \
+#     -f docker-compose.yml -f docker-compose.minicpm55.yml ...
+# Nothing here changes the 4.5, native or Qwen paths.
+
+x-ada: &ada
+  runtime: nvidia
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            device_ids: ["${ADA_GPU_INDEX:-1}"]
+            capabilities: [gpu]
+
+x-hf: &hf
+  HF_TOKEN: ${HUGGINGFACE_TOKEN:-}
+  HF_HOME: /models/minicpm55/.hf
+  MC55_DIR: /models/minicpm55
+  MC55_QUANT: ${MC55_QUANT:-Q4_K_M}
+
+services:
+  gpu-free:
+    environment:
+      # The old model servers are not kept: they would restart and take the card back.
+      KEEP_CONTAINER_REGEX: "speechagent-gpu-free|speechagent-gpu-stats|speechagent-minicpm55-engine"
+
+  minicpm55-engine:
+    <<: *ada
+    profiles: ["minicpm55"]
+    build:
+      context: ./minicpm55
+      dockerfile: Dockerfile
+    image: speechagent-minicpm55-engine:local
+    environment:
+      <<: *hf
+      MC55_CTX: ${MC55_CTX:-131072}
+      MC55_VOICE: ${MC55_VOICE:-prentiss}
+      MC55_MODE: ${MC55_MODE:-tools}
+      OMNI_VISION_PREPROCESS: ${MC55_PICTURE_PREP:-cpu}
+      CUDA_DEVICE_ORDER: PCI_BUS_ID
+      # device_ids already picked the Ada; inside the container it is cuda:0.
+      CUDA_VISIBLE_DEVICES: "0"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    volumes:
+      - ./models:/models
+    # The engine writes each second of audio and video to temp files. RAM only, gone on stop.
+    tmpfs:
+      - /tmp:size=4g
+      - /run/mc55:size=1g
+    # Loopback only: these ports have no login.
+    ports:
+      - "127.0.0.1:22455:22455"
+      - "127.0.0.1:22456:22456"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:22455/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    logging: &log
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      gpu-free:
+        condition: service_completed_successfully
+
+  # One-shot: download and lay out the weights. No GPU.
+  minicpm55-prepare:
+    profiles: ["minicpm55-setup"]
+    image: speechagent-minicpm55-engine:local
+    pull_policy: never
+    environment:
+      <<: *hf
+    volumes:
+      - ./models:/models
+    command: ["python", "/app/prepare.py"]
+    logging: *log
+    restart: "no"
+
+  # One-shot: prepare the imported SophonV2 voices. Needs about 6 GB free on the Ada.
+  minicpm55-voices:
+    <<: *ada
+    profiles: ["minicpm55-setup"]
+    build:
+      context: ./minicpm55
+      dockerfile: Dockerfile.voices
+    image: speechagent-minicpm55-voices:local
+    environment:
+      <<: *hf
+      CUDA_VISIBLE_DEVICES: "0"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    volumes:
+      - ./models:/models
+    logging: *log
+    restart: "no"
+
+  agent:
+    environment:
+      MC55_CONTROL_URL: http://127.0.0.1:22455
+      MC55_ENGINE_WS: ws://127.0.0.1:22456/backend
+      MC55_DIR: /models/minicpm55
+      MC55_PROMPT_FILE: /mc55/prompt.txt
+      MC55_VOICE: ${MC55_VOICE:-prentiss}
+      MC55_VIDEO: ${MC55_VIDEO:-1}
+      MC55_VIDEO_STACK: ${MC55_VIDEO_STACK:-4}
+      MC55_VIDEO_DETAIL: ${MC55_VIDEO_DETAIL:-low}
+      MC55_BARGE: ${MC55_BARGE:-client}
+      MC55_FORCE_LISTEN: ${MC55_FORCE_LISTEN:-0}
+      MC55_THINK_LISTENING: ${MC55_THINK_LISTENING:-45}
+      MC55_THINK_SPEAKING: ${MC55_THINK_SPEAKING:-25}
+      MC55_LS_MODE: ${MC55_LS_MODE:-legacy}
+      MC55_SPEAK_THRESHOLD: ${MC55_SPEAK_THRESHOLD:-0.5}
+      MC55_OPENING: ${MC55_OPENING:-1}
+      MC55_TOOL_DELAY_S: ${MC55_TOOL_DELAY_S:-0}
+      MC55_OUT: /out
+    volumes:
+      - ./minicpm55:/mc55:ro
+      - ./mc55-results:/out

@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from agent import SpeechSession, is_minicpm
+from minicpm55 import engine_configure, engine_health
 from qwen_omni import probe_model_server, probe_video_stream
 from tokens import livekit_url, token_for_user
 from trace import trace, trace_exc, trace_stream
@@ -36,6 +37,8 @@ from qwen_speakers import (
     qwen_speakers_public,
     resolve_qwen_speaker,
 )
+
+import voices55
 
 LOG = logging.getLogger("token_server")
 
@@ -243,6 +246,10 @@ async def health():
     }
 
 
+def _is_v55() -> bool:
+    return (os.environ.get("MODEL_BACKEND") or "").strip().lower() == "minicpm55"
+
+
 def _model_family() -> str:
     """Return 'minicpm' or 'qwen' based on MODEL_NAME."""
     return "minicpm" if is_minicpm() else "qwen"
@@ -284,6 +291,13 @@ async def admission_status(room_id: str = "default") -> dict[str, Any]:
         model_detail = str(native.get("detail") or "")
         stream_ok = models_ok or engine_ready
         stream_detail = "worker model_loaded" if models_ok else model_detail
+    elif backend == "minicpm55":
+        v55 = await engine_health()
+        model_tcp = model_http = bool(v55.get("reachable"))
+        models_ok = bool(v55.get("ready"))
+        model_detail = f"{v55.get('phase', '')} {v55.get('detail', '')}".strip()
+        stream_ok = models_ok or engine_ready
+        stream_detail = f"{v55.get('mode', '')} mode, voice {v55.get('voice', '')}" if models_ok else model_detail
     else:
         probe = await probe_model_server()
         model_tcp = bool(probe.get("tcp_ok"))
@@ -351,6 +365,13 @@ async def api_ready(request: Request):
 @app.get("/api/voices")
 async def api_voices():
     family = _model_family()
+    if _is_v55():
+        return {
+            "ok": True,
+            "family": "minicpm",
+            "default": voices55.default_voice_id(),
+            "voices": voices55.catalog_public(),
+        }
     if family == "minicpm":
         return {
             "ok": True,
@@ -367,6 +388,20 @@ async def api_voices():
         }
 
 
+async def _voice55_hold(voice_id: str) -> str | None:
+    """5.5 loads one voice at start. Ask the engine for this one; None means it is already loaded."""
+    global _ready_cache
+    health = await engine_health()
+    if health.get("ready") and health.get("voice") == voice_id:
+        return None
+    try:
+        await engine_configure(voice=voice_id)
+    except Exception as exc:
+        return f"Could not switch voice: {str(exc)[:120]}"
+    _ready_cache = None
+    return f"Loading the voice '{voice_id}'. This takes a minute or two; the page connects by itself."
+
+
 @app.post("/api/livekit/token")
 async def livekit_token(request: Request):
     global _bots_lock
@@ -378,7 +413,13 @@ async def livekit_token(request: Request):
     identity = f"{role}-{uuid.uuid4().hex[:8]}"
     family = _model_family()
     voice_id: str
-    if family == "minicpm":
+    if _is_v55():
+        try:
+            voice_id = voices55.resolve(request.query_params.get("voice")).id
+        except voices55.Voice55NotFound as exc:
+            trace_stream("speech", "voice.validate_fail", error=str(exc)[:200], room=room_id)
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    elif family == "minicpm":
         # MiniCPM: validate against WAV catalog
         try:
             spec = resolve_voice(request.query_params.get("voice"))
@@ -435,6 +476,11 @@ async def livekit_token(request: Request):
             },
             status_code=503,
         )
+    if _is_v55() and not any(getattr(b, "_running", False) for b in _bots.values()):
+        held = await _voice55_hold(voice_id)
+        if held is not None:
+            trace_stream("speech", "greenroom.hold", room=room_id, phase="waiting_model", message=held)
+            return JSONResponse({"ok": False, "error": held, "phase": "waiting_model"}, status_code=503)
     try:
         token = token_for_user(room_id, identity, name=role)
     except Exception as exc:
@@ -621,6 +667,13 @@ async def api_live(request: Request):
         # Native MiniCPM-specific
         "kv": snap.get("kv"),
         "cost_all_ms_p50": snap.get("cost_all_ms_p50"),
+        # MiniCPM-o 5.5
+        "mode": snap.get("mode"),
+        "camera": snap.get("camera"),
+        "frames_per_s": snap.get("frames_per_s"),
+        "lag_units": snap.get("lag_units"),
+        "tool_calls": snap.get("tool_calls"),
+        "barges": snap.get("barges"),
         # Common
         "ring_ms": round(getattr(playout, "ring_ms", 0), 1) if playout else 0,
         "mic_age_ms": snap.get("mic_age_ms"),

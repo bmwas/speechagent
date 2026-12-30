@@ -1,0 +1,20 @@
+# syntax=docker/dockerfile:1
+# One-shot: turns each voice recording into the file the engine loads its timbre from.
+FROM python:3.12-slim-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates libsndfile1 \
+    && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu128 torch==2.8.0 torchaudio==2.8.0
+# Every package at the version this was tested with (Python 3.12).
+COPY voices.lock /tmp/voices.lock
+RUN pip install --no-cache-dir -r /tmp/voices.lock
+COPY source.pin /tmp/source.pin
+RUN . /tmp/source.pin && git init -q /src && cd /src \
+    && git remote add origin "$LCO_REPO" \
+    && git fetch -q --depth 1 origin "$LCO_SHA" && git checkout -q FETCH_HEAD
+COPY build_voices.py /app/
+WORKDIR /app
+# The voice tool asks torch to compile itself; this image has no compiler and does not need one.
+ENV PYTHONUNBUFFERED=1 TORCHDYNAMO_DISABLE=1
+# Fails here, not after the download, if a dependency is missing.
+RUN python -c "import sys; sys.path.insert(0,'/src/tools/omni/convert'); import convert_o5_t2w; from stepaudio2.token2wav import Token2wav"
+CMD ["python", "/app/build_voices.py"]

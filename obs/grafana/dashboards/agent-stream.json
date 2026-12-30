@@ -85,7 +85,7 @@
         {
           "refId": "A",
           "legendFormat": "first audio",
-          "expr": "sum(count_over_time({compose_project=\"speechagent\", event=~\"duplex.first_audio|qwen.first_audio\"}[$__range]))"
+          "expr": "sum(count_over_time({compose_project=\"speechagent\", event=~\"duplex.first_audio|qwen.first_audio|mc55.first_audio\"}[$__range]))"
         }
       ]
     },
@@ -106,7 +106,7 @@
         {
           "refId": "A",
           "legendFormat": "p50 TTFB",
-          "expr": "quantile_over_time(0.5, {compose_project=\"speechagent\", event=~\"duplex.first_audio|qwen.first_audio\"} | json | unwrap latency_ms | __error__=\"\" [$__range])"
+          "expr": "quantile_over_time(0.5, {compose_project=\"speechagent\", event=~\"duplex.first_audio|qwen.first_audio|mc55.first_audio\"} | json | unwrap latency_ms | __error__=\"\" [$__range])"
         }
       ]
     },
@@ -202,7 +202,7 @@
         {
           "refId": "A",
           "legendFormat": "retry+stall",
-          "expr": "sum(count_over_time({compose_project=\"speechagent\", event=~\"duplex.ws_retry|stream.stall|stream.drop_not_ready|qwen.ready_retry\"}[$__range]))"
+          "expr": "sum(count_over_time({compose_project=\"speechagent\", event=~\"duplex.ws_retry|stream.stall|stream.drop_not_ready|qwen.ready_retry|mc55.open_retry|mc55.reconnect\"}[$__range]))"
         }
       ]
     },
@@ -233,7 +233,7 @@
         {
           "refId": "A",
           "legendFormat": "{{event}}",
-          "expr": "avg_over_time({compose_project=\"speechagent\", event=~\"duplex.first_audio|qwen.first_audio\"} | json | unwrap latency_ms | __error__=\"\" [1m])"
+          "expr": "avg_over_time({compose_project=\"speechagent\", event=~\"duplex.first_audio|qwen.first_audio|mc55.first_audio\"} | json | unwrap latency_ms | __error__=\"\" [1m])"
         }
       ]
     },
@@ -309,7 +309,7 @@
       },
       "targets": [
         {
-          "expr": "{compose_project=\"speechagent\", event=~\"duplex\\\\.(ws_connected|session_.*|speak|listen|first_audio|append_speech|model_speech_.*|text_delta|committed|response_.*|event|cancel|rx_stats)|qwen\\\\.(request|sse_.*|first_audio|text_delta|done|cancel)\"}",
+          "expr": "{compose_project=\"speechagent\", event=~\"duplex\\\\.(ws_connected|session_.*|speak|listen|first_audio|append_speech|model_speech_.*|text_delta|committed|response_.*|event|cancel|rx_stats)|qwen\\\\.(request|sse_.*|first_audio|text_delta|done|cancel)|mc55\\\\.(session_open|first_audio|turn|barge|yielded|think|tool_call|tool_result|reconnect|unit)\"}",
           "queryType": "range",
           "refId": "A"
         }

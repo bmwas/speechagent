@@ -1,0 +1,3 @@
+# llama.cpp-omni, the engine OpenBMB publishes for the 4-bit MiniCPM-o 5.5.
+LCO_REPO=https://github.com/tc-mb/llama.cpp-omni.git
+LCO_SHA=0f7114f0cbe46ae487f6befe2ccd38afaff20ff2

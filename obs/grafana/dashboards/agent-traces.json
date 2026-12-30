@@ -129,7 +129,7 @@
         {
           "refId": "A",
           "legendFormat": "{{event}}",
-          "expr": "avg_over_time({compose_project=\"speechagent\", event=~\"qwen.first_audio|duplex.speak\"} | json | unwrap latency_ms | __error__=\"\" [1m])"
+          "expr": "avg_over_time({compose_project=\"speechagent\", event=~\"qwen.first_audio|duplex.speak|mc55.first_audio\"} | json | unwrap latency_ms | __error__=\"\" [1m])"
         }
       ]
     },
