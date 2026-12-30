@@ -1,14 +1,19 @@
 # MiniCPM-o 5.5 (4-bit, full duplex) as a model to test
 
+[README](../README.md) · [Experiments](EXPERIMENTS.md) · **MiniCPM-o 5.5** · [Other models](BACKENDS.md) · [Operations](OPERATIONS.md) · [Logs](OBSERVABILITY.md) · [Development](DEVELOPMENT.md)
+
+On this page: [commands](#commands-in-order-gpu-server) · [silent work](#silent-work-thinking-and-calling-tools-without-a-word) · [the ten tools](#the-ten-tools) · [the tool chart](#watch-it-on-the-page) · [Loki](#the-same-in-loki) · [the 49 cases](#the-49-cases) · [what tests what](#what-each-question-is-tested-by) · [files](#where-things-are) · [every setting](#every-setting) · [repair](#if-something-goes-wrong) · [port to msestream](#what-msestream-would-still-need)
+
 Runs next to the 4.5, native and Qwen paths and changes none of them. `.env` is not edited.
 
 ## Commands, in order (GPU server)
 
-MiniCPM-o 5.5 is the default speechagent backend. Wipe stops this stack and drains Ada; it does not delete images or msestream.
+MiniCPM-o 5.5 is the default speechagent backend. Wipe stops this stack and drains Ada; it does not delete images or msestream. It does delete the logs. `all` is for the first day: it rebuilds everything without cache. After that use `up`.
 
 ```bash
 cd ~/speechagent
-scripts/start_speechagent.sh all              # wipe stack + Ada, setup if needed, start 5.5
+scripts/start_speechagent.sh all              # first time: wipe stack + Ada, setup, rebuild everything, start 5.5
+scripts/start_speechagent.sh up               # every day after that
 scripts/start_speechagent.sh rebuild          # after a code change; the model stays loaded
 scripts/rebuild_changed.sh                    # same as rebuild
 scripts/wipe_speechagent.sh                   # stop speechagent, drain Ada, keep images
@@ -31,6 +36,8 @@ said appears in the agent logs like it does for the other models.
 In `tools` mode the model has two lanes in every second. One speaks. The other thinks and calls tools, and nobody hears it. Both run
 while it talks, while the patient talks, and while nobody talks. The tools here follow msestream's interviewer.
 
+![Two lanes in every second](diagrams/two-lanes.svg)
+
 After a code change:
 
 ```bash
@@ -49,6 +56,24 @@ It also fetches OpenBMB's own instructions for the two lanes and copies msestrea
 | Results marked `silent` | Notes, findings and looks come back with that mark. It uses them and does not mention them. |
 | Short tools (`MC55_TOOLSET=lean`) | While it talks it writes about 25 tokens a second. A short call is done in about a second. |
 | A check on every reply | "Let me check", "one moment", "hmm" and tool names are counted on the page and in the logs (`mc55.filler`, `mc55.leak`). Grafana **Agent traces** also shows `mc55.look`, `mc55.steer`, `mc55.case_fail`, `mc55.test_done`, and `vad.bot_cut_in`. Traces use the async `SA_TRACE` writer and do not block the unit loop. |
+
+### The ten tools
+
+`MC55_TOOLSET=lean`. Nine follow msestream's interviewer; `look_closer` exists only here. They keep everything in memory until the visit ends. Nothing reaches msestream. "Silent" means the patient must not notice the call.
+
+| Tool | For | Silent |
+| --- | --- | --- |
+| `note` | keep one new fact the patient told or showed | yes |
+| `ask_item` | mark the topic of the question it is asking | yes |
+| `request_specialist` | have a colleague look (`observer`), listen (`examiner`) or sum up (`formulator`) | yes |
+| `look_closer` | get one part of the picture larger, for four seconds | yes |
+| `check_visibility` | ask whether the patient is in the picture | yes |
+| `escalate_safety_alert` | alert the team when they speak of harm | yes |
+| `recall_visit_moments` | look up what the patient said earlier | no: it answers a question |
+| `get_time` | the time in a city | no: it answers a question |
+| `show_message`, `clear_message` | words on the patient's screen, on and off | no: they were asked for |
+
+In a live visit no colleague stands behind `request_specialist` and `check_visibility`: they say so ("unavailable"). In the scripted tests they answer from a script. No alert goes anywhere.
 
 ### Its own eyes and ears
 
@@ -69,6 +94,8 @@ not see it.
   got it, what it said next, and what it called next because of it. Beside it: what the camera showed when the call began.
 - **Tools**: the menu the model was given, with counts. Tap one for all its calls.
 - **Copy**, **Download** and **JSON** hold the whole visit. The chart stays after you disconnect, until the next visit begins.
+
+![The chain behind a tool call](diagrams/causal-chain.svg)
 
 How far to trust the arrows: the order is exact. "Had come in" means the model had been given it by the second in which it began to write, and
 "the model got the result" is the second the engine reports. Its thoughts are the only reasons it states itself. That one step caused the
@@ -119,6 +146,10 @@ and how to do the same thing by hand.
 | `senses` | 12 | gestures, faces, things held up, writing, a drawn clock, a second person, how a voice sounds, a phone ringing |
 | `mind` | 8 | serial sevens, remembered words, the date, two stories that do not fit, loose links, a corrected answer, a topic kept for later |
 | `desk` | 21 | everyday moments of a visit, most of them ones SophonV2 got wrong |
+
+![How a scripted test runs](diagrams/test-loop.svg)
+
+`test` and `rehearse` use the code in your folder as it is; no rebuild is needed first.
 
 ```bash
 scripts/mc55.sh rehearse                                # no model: a perfect run, to see what to expect
@@ -223,6 +254,36 @@ Change `minicpm55.env`, then `scripts/start_speechagent.sh rebuild` (for `MC55_Q
 - `scripts/mc55.sh mode plain`: no thinking or tools. In this mode only, `MC55_LS_MODE=binary` with
   `MC55_SPEAK_THRESHOLD` above 0.5 makes it slower to take the floor.
 - `MC55_QUANT=Q8_0` with `MC55_CTX=32768`: closer to the original weights, tight on 48 GB. Run `setup` again.
+
+## Every setting
+
+In [`minicpm55.env`](../minicpm55.env), on top of `.env`. A variable set in your shell beats both.
+
+| Setting | Value | What it does | After a change |
+| --- | --- | --- | --- |
+| `MC55_QUANT` | `Q4_K_M` | size of the model; `Q8_0` is closer to the original | `mc55.sh setup`, then `up` |
+| `MC55_CTX` | `131072` | memory of a visit in tokens | `up` |
+| `MC55_PICTURE_PREP` | `cpu` | where pictures are resized | `up` |
+| `MC55_VOICE`, `MC55_MODE` | `prentiss`, `tools` | for the first start only | `mc55.sh voice NAME`, `mc55.sh mode tools` or `plain` |
+| `MC55_VIDEO` | `1` | `0`: sound only | `rebuild` |
+| `MC55_VIDEO_STACK`, `MC55_VIDEO_DETAIL` | `4`, `low` | pictures a second (1, 4, 9) and how fine | `rebuild` |
+| `MC55_BARGE`, `MC55_BARGE_AFTER_S` | `client`, `0.7` | who stops the voice, and after how much of yours | `rebuild` |
+| `MC55_FORCE_LISTEN` | `0` | plain mode: order it to listen after an interruption | `rebuild` |
+| `MC55_STYLE` | `quiet` | wording for the silent lane: `quiet`, `quick`, `card` | `rebuild` |
+| `MC55_TOOLSET` | `lean` | `lean`, `msestream` (its own list) or `trial` | `rebuild` |
+| `MC55_THINK` | `on` | `off`: calls without thoughts | `rebuild` |
+| `MC55_THINK_LISTENING`, `MC55_THINK_SPEAKING` | `45`, `25` | tokens a second for the silent lane | `rebuild` |
+| `MC55_TOOL_TIMEOUT_S` | `20` | a slower tool is answered "late"; its answer follows | `rebuild` |
+| `MC55_TOOL_DELAY_S` | `0` | makes tools slow on purpose | `rebuild` |
+| `MC55_STEER_EVERY_S` | `8` | private guidance goes in at most this often | `rebuild` |
+| `MC55_OPENING` | `1` | it greets first | `rebuild` |
+| `MC55_LS_MODE`, `MC55_SPEAK_THRESHOLD` | `legacy`, `0.5` | plain mode: how it decides to speak | `rebuild` |
+| `MC55_CAPTIONS` | `1` | your words on the chart and in the logs | `rebuild` |
+| `PLAYOUT_START_MS`, `PLAYOUT_REBUFFER_MS` | `250`, `250` | speech held back before playing | `rebuild` |
+
+`rebuild` and `up` stand for `scripts/start_speechagent.sh rebuild` and `up`. The prompt, `minicpm55/prompt.txt`, needs neither: reconnect.
+
+Not in the file, and rarely needed: `MC55_CAPTIONS_URL` (`http://127.0.0.1:22458`), `MC55_CAMERA_WAIT_S` (`3`, how long the start waits for a camera), `MC55_YIELD_MAX_S` (`6`, after an interruption we wait this long for its turn to end), `MC55_TEMPERATURE` (`0.7`), `MC55_THREADS` (`8`), `MC55_LOAD_TIMEOUT_S` (`900`), `SOPHON_WS` (address of msestream's gateway for `test-sophon`). Set by the Compose file and not for changing: `MC55_DIR`, `MC55_OUT`, `MC55_PROMPT_FILE`, `MC55_CONTROL_URL`, `MC55_ENGINE_WS`.
 
 ## If something goes wrong
 

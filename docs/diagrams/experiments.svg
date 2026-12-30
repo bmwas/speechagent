@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="466" viewBox="0 0 900 466" role="img" aria-labelledby="t d">
+  <title id="t">The experiments in this repository</title>
+  <desc id="d">The same browser page, microphone, camera, tools and logs feed one model at a time on a 48 GB RTX 6000 Ada. MiniCPM-o 4.5 on vLLM-Omni works but needs rescue logic. MiniCPM-o 4.5 on its native worker held a conversation on 24 October. Qwen3-Omni held one on 25 October. MiniCPM-o 5.5 is under test now. Four sets of cases ask whether it works in silence, sees and hears for itself, reasons, and copes with a visit. The result decides whether it is better than SophonV2, the interviewer msestream uses today.</desc>
+  <style>
+    text { font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Arial, sans-serif; fill: #171b24; }
+    .m { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; }
+    .h { font-size: 21px; font-weight: 700; } .n { font-size: 16px; font-weight: 600; } .b { font-size: 14.5px; }
+    .s { font-size: 13.5px; } .mut { fill: #525b69; } .w { fill: #fff; }
+    .youT { fill: #0b7378; } .itT { fill: #b83f1a; } .quietT { fill: #5b3fd6; } .goodT { fill: #157a42; } .warnT { fill: #8a5d05; }
+    .page { fill: #f7f9fb; stroke: #dbe1e9; } .panel { fill: #eef1f5; stroke: #cdd4de; } .card { fill: #fff; stroke: #cdd4de; }
+    .you { stroke: #0f9aa0; } .it { stroke: #e4572e; } .quiet { stroke: #7a5cff; } .good { stroke: #1f9d57; } .warn { stroke: #c98a12; }
+    .fy { fill: #0f9aa0; } .fi { fill: #d14b24; } .fq { fill: #6a4cf0; } .fg { fill: #1f9d57; } .fw { fill: #c98a12; }
+    .line { fill: none; stroke-width: 2.2; } .flow { fill: none; stroke-width: 2.4; stroke-dasharray: 8 7; animation: flow 1s linear infinite; }
+    .slow { animation-duration: 1.8s; } .pulse { animation: pulse 2s ease-in-out infinite; }
+    @keyframes flow { to { stroke-dashoffset: -30; } }
+    @keyframes pulse { 50% { opacity: .35; } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0 10 5 0 10z" fill="#525b69"/></marker>
+  </defs>
+  <rect class="page" x="1" y="1" width="898" height="464" rx="14"/>
+  <text class="h" x="28" y="40">One rig, one patient, one model at a time</text>
+  <text class="b mut" x="28" y="63">Can an omni model interview a patient by itself: hear, see, talk, think and use tools at once?</text>
+  <rect class="panel" x="24" y="84" width="186" height="262" rx="12" stroke-width="1.5"/>
+  <text class="n" x="40" y="110">Same for all</text>
+  <rect class="card" x="38" y="124" width="158" height="44" rx="10" stroke-width="1.5"/>
+  <text class="b" x="48" y="142">Your voice</text>
+  <text class="s mut" x="48" y="160">or a scripted patient</text>
+  <rect class="card" x="38" y="177" width="158" height="44" rx="10" stroke-width="1.5"/>
+  <text class="b" x="48" y="195">Your camera</text>
+  <text class="s mut" x="48" y="213">or a drawn patient</text>
+  <rect class="card" x="38" y="230" width="158" height="44" rx="10" stroke-width="1.5"/>
+  <text class="b" x="48" y="248">Browser page</text>
+  <text class="s mut" x="48" y="266">and LiveKit</text>
+  <rect class="card" x="38" y="283" width="158" height="44" rx="10" stroke-width="1.5"/>
+  <text class="b" x="48" y="301">Same tools and logs</text>
+  <text class="s mut" x="48" y="319">for each 5.5 test</text>
+  <rect class="panel" x="258" y="84" width="358" height="262" rx="12" stroke-width="1.5"/>
+  <text class="n" x="274" y="110">Models tried on the 48 GB Ada</text>
+  <rect class="card warn" x="272" y="124" width="330" height="44" rx="10" stroke-width="1.5"/>
+  <g><circle class="fw" cx="290" cy="146" r="6"/></g>
+  <text class="b" x="306" y="143">MiniCPM-o 4.5, vLLM-Omni</text>
+  <text class="s mut" x="306" y="161">works, needs rescue logic</text>
+  <rect class="card good" x="272" y="177" width="330" height="44" rx="10" stroke-width="1.5"/>
+  <g><circle class="fg" cx="290" cy="199" r="6"/></g>
+  <text class="b" x="306" y="196">MiniCPM-o 4.5, native worker</text>
+  <text class="s mut" x="306" y="214">held a conversation, 24 Oct</text>
+  <rect class="card good" x="272" y="230" width="330" height="44" rx="10" stroke-width="1.5"/>
+  <g><circle class="fg" cx="290" cy="252" r="6"/></g>
+  <text class="b" x="306" y="249">Qwen3-Omni 30B, vLLM-Omni</text>
+  <text class="s mut" x="306" y="267">held a conversation, 25 Oct</text>
+  <rect class="card quiet" x="272" y="283" width="330" height="44" rx="10" stroke-width="2"/>
+  <g class="pulse"><circle class="fq" cx="290" cy="305" r="6"/></g>
+  <text class="b" x="306" y="302">MiniCPM-o 5.5, llama.cpp-omni</text>
+  <text class="s mut" x="306" y="320">under test now: tools in silence</text>
+  <rect class="panel" x="664" y="84" width="212" height="262" rx="12" stroke-width="1.5"/>
+  <text class="n" x="680" y="110">What we ask of it</text>
+  <rect class="card" x="678" y="124" width="184" height="44" rx="10" stroke-width="1.5"/>
+  <text class="b" x="688" y="143">Works in silence?</text>
+  <text class="s mut" x="688" y="161">8 cases: silent</text>
+  <rect class="card" x="678" y="177" width="184" height="44" rx="10" stroke-width="1.5"/>
+  <text class="b" x="688" y="196">Sees and hears itself?</text>
+  <text class="s mut" x="688" y="214">12 cases: senses</text>
+  <rect class="card" x="678" y="230" width="184" height="44" rx="10" stroke-width="1.5"/>
+  <text class="b" x="688" y="249">Reasons?</text>
+  <text class="s mut" x="688" y="267">8 cases: mind</text>
+  <rect class="card" x="678" y="283" width="184" height="44" rx="10" stroke-width="1.5"/>
+  <text class="b" x="688" y="302">Copes with a visit?</text>
+  <text class="s mut" x="688" y="320">21 cases: desk</text>
+  <path class="flow you" d="M210 215H254" marker-end="url(#a)"/>
+  <path class="flow quiet" d="M616 215H660" marker-end="url(#a)"/>
+  <path class="flow good" d="M770 346V384" marker-end="url(#a)"/>
+  <rect class="card good" x="258" y="388" width="618" height="58" rx="12" stroke-width="2"/>
+  <text class="b" x="278" y="413">Then decide: is it better than SophonV2, the interviewer msestream uses today?</text>
+  <text class="s mut" x="278" y="434">SophonV2 can take the same scripted tests (scripts/mc55.sh test-sophon).</text>
+  <rect class="card" x="24" y="388" width="186" height="58" rx="12" stroke-width="1.5" stroke-dasharray="6 5"/>
+  <text class="n" x="40" y="413">SophonV2</text>
+  <text class="s mut" x="40" y="434">the one to beat</text>
+  <path class="flow warn slow" d="M210 417H254" marker-end="url(#a)"/>
+
+</svg>

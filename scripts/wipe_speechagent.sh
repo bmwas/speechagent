@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Stop this speechagent stack and drain the Ada GPU so a fresh start can load.
 # Images, BuildKit cache, ./models, ./mc55-results, and other Docker projects
-# (msestream included) stay on disk. This is not wipe_docker_host.sh.
+# (msestream included) stay on disk. ./logs is emptied by log-janitor. This is not wipe_docker_host.sh.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,8 +15,11 @@ the Ada GPU (index ADA_GPU_INDEX, default 1). Blackwell is left alone.
 
 Kept:
   Docker images and BuildKit cache
-  ./models  ./mc55-results  ./logs bind mounts
+  ./models  ./mc55-results
   every other Compose project on this daemon
+
+Deleted:
+  ./logs, Loki included (log-janitor empties it on every compose down)
 
 Options:
   --yes      skip the confirm prompt (also accepted as MC55_YES=1)
@@ -64,6 +67,7 @@ speechagent wipe (stack + Ada only)
   Ada memory.used:     ${BEFORE_USED:-?} MiB
   Images / cache:      kept
   models / results:    kept
+  logs:                deleted (export first: http://SERVER:3390)
 EOF
 
 if [ "$YES" != 1 ]; then

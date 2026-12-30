@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="332" viewBox="0 0 900 332" role="img" aria-labelledby="t d">
+  <title id="t">The chain behind every tool call</title>
+  <desc id="d">Six steps light up in turn: you said, it thought, it called get_time, the tool returned, the model got the result, it said the time. The same steps are one mc55.chain line in Loki. The order is exact; that one step caused the next is what the order suggests.</desc>
+  <style>
+    text { font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Arial, sans-serif; fill: #171b24; }
+    .m { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; }
+    .h { font-size: 21px; font-weight: 700; } .n { font-size: 16px; font-weight: 600; } .b { font-size: 14.5px; }
+    .s { font-size: 13.5px; } .mut { fill: #525b69; } .w { fill: #fff; }
+    .youT { fill: #0b7378; } .itT { fill: #b83f1a; } .quietT { fill: #5b3fd6; } .goodT { fill: #157a42; } .warnT { fill: #8a5d05; }
+    .page { fill: #f7f9fb; stroke: #dbe1e9; } .panel { fill: #eef1f5; stroke: #cdd4de; } .card { fill: #fff; stroke: #cdd4de; }
+    .you { stroke: #0f9aa0; } .it { stroke: #e4572e; } .quiet { stroke: #7a5cff; } .good { stroke: #1f9d57; } .warn { stroke: #c98a12; }
+    .fy { fill: #0f9aa0; } .fi { fill: #d14b24; } .fq { fill: #6a4cf0; } .fg { fill: #1f9d57; } .fw { fill: #c98a12; }
+    .line { fill: none; stroke-width: 2.2; } .flow { fill: none; stroke-width: 2.4; stroke-dasharray: 8 7; animation: flow 1s linear infinite; }
+    .slow { animation-duration: 1.8s; } .pulse { animation: pulse 2s ease-in-out infinite; }
+    @keyframes flow { to { stroke-dashoffset: -30; } }
+    @keyframes pulse { 50% { opacity: .35; } }
+    .e0 { animation: e0 13s linear infinite; } @keyframes e0 { 0%, 20% { opacity: 1; } 21.5%, 22.0% { opacity: .22; } 23.0%, 100% { opacity: 1; } }
+    .e1 { animation: e1 13s linear infinite; } @keyframes e1 { 0%, 20% { opacity: 1; } 21.5%, 32.7% { opacity: .22; } 33.7%, 100% { opacity: 1; } }
+    .e2 { animation: e2 13s linear infinite; } @keyframes e2 { 0%, 20% { opacity: 1; } 21.5%, 43.5% { opacity: .22; } 44.5%, 100% { opacity: 1; } }
+    .e3 { animation: e3 13s linear infinite; } @keyframes e3 { 0%, 20% { opacity: 1; } 21.5%, 54.2% { opacity: .22; } 55.2%, 100% { opacity: 1; } }
+    .e4 { animation: e4 13s linear infinite; } @keyframes e4 { 0%, 20% { opacity: 1; } 21.5%, 64.9% { opacity: .22; } 65.9%, 100% { opacity: 1; } }
+    .e5 { animation: e5 13s linear infinite; } @keyframes e5 { 0%, 20% { opacity: 1; } 21.5%, 75.6% { opacity: .22; } 76.6%, 100% { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0 10 5 0 10z" fill="#525b69"/></marker>
+  </defs>
+  <rect class="page" x="1" y="1" width="898" height="330" rx="14"/>
+  <text class="h" x="28" y="40">Why did it do that? The chain behind every tool call</text>
+  <text class="b mut" x="28" y="63">The tool chart on the page and one line in Loki tell the same story, in order. An example:</text>
+  <g class="e0">
+  <rect class="card you" x="24" y="90" width="132" height="112" rx="10" stroke-width="2"/>
+  <text class="s m mut" x="36" y="112">0:19</text>
+  <text class="n youT" x="36" y="136">You said</text>
+  <text class="s" x="36" y="161">What time is it</text>
+  <text class="s" x="36" y="181">in Nairobi?</text>
+  <path d="M156 146H166" class="line" stroke="#525b69" marker-end="url(#a)"/>
+  </g>
+  <g class="e1">
+  <rect class="card quiet" x="168" y="90" width="132" height="112" rx="10" stroke-width="2"/>
+  <text class="s m mut" x="180" y="112">0:24</text>
+  <text class="n quietT" x="180" y="136">It thought</text>
+  <text class="s" x="180" y="161">He wants the</text>
+  <text class="s" x="180" y="181">time there.</text>
+  <path d="M300 146H310" class="line" stroke="#525b69" marker-end="url(#a)"/>
+  </g>
+  <g class="e2">
+  <rect class="card quiet" x="312" y="90" width="132" height="112" rx="10" stroke-width="2"/>
+  <text class="s m mut" x="324" y="112">0:25</text>
+  <text class="n quietT" x="324" y="136">It called</text>
+  <text class="s" x="324" y="161">get_time</text>
+  <text class="s" x="324" y="181">city: Nairobi</text>
+  <path d="M444 146H454" class="line" stroke="#525b69" marker-end="url(#a)"/>
+  </g>
+  <g class="e3">
+  <rect class="card good" x="456" y="90" width="132" height="112" rx="10" stroke-width="2"/>
+  <text class="s m mut" x="468" y="112">0:25</text>
+  <text class="n goodT" x="468" y="136">Tool returned</text>
+  <text class="s" x="468" y="161">Ten past ten</text>
+  <text class="s" x="468" y="181">at night.</text>
+  <path d="M588 146H598" class="line" stroke="#525b69" marker-end="url(#a)"/>
+  </g>
+  <g class="e4">
+  <rect class="card quiet" x="600" y="90" width="132" height="112" rx="10" stroke-width="2"/>
+  <text class="s m mut" x="612" y="112">0:26</text>
+  <text class="n quietT" x="612" y="136">Model got it</text>
+  <text class="s" x="612" y="161">with the next</text>
+  <text class="s" x="612" y="181">second of sound</text>
+  <path d="M732 146H742" class="line" stroke="#525b69" marker-end="url(#a)"/>
+  </g>
+  <g class="e5">
+  <rect class="card it" x="744" y="90" width="132" height="112" rx="10" stroke-width="2"/>
+  <text class="s m mut" x="756" y="112">0:27</text>
+  <text class="n itT" x="756" y="136">It said</text>
+  <text class="s" x="756" y="161">“It is ten at</text>
+  <text class="s" x="756" y="181">night there.”</text>
+  </g>
+  <rect class="panel" x="24" y="222" width="852" height="62" rx="10" stroke-width="1.5"/>
+  <text class="s m quietT" x="40" y="246">mc55.chain</text>
+  <text class="s m" x="134" y="246">story = 0:19 you said &quot;What time is it in Nairobi?&quot; &gt; 0:24 it thought &quot;He wants the time</text>
+  <text class="s m" x="40" y="268">there.&quot; &gt; 0:25 it called get_time {&quot;city&quot;: &quot;Nairobi&quot;} &gt; 0:25 ok &gt; 0:26 the model got it &gt; 0:27 it said</text>
+  <text class="s mut" x="28" y="312">The order is exact. That one step caused the next is what the order suggests: its thoughts are the only reasons it states.</text>
+
+</svg>

@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="472" viewBox="0 0 900 472" role="img" aria-labelledby="t d">
+  <title id="t">What runs where in speechagent</title>
+  <desc id="d">The browser sends microphone and camera over LiveKit to the agent. The agent feeds one model on the 48 GB Ada: MiniCPM-o 5.5 on llama.cpp-omni, Qwen3-Omni or MiniCPM-o 4.5 on vLLM-Omni, or MiniCPM-o 4.5 on its native worker. The voice comes back the same way. A CPU recogniser writes captions for the tool chart only. Every event is an SA_TRACE line that Promtail sends to Loki, for Grafana and the export page. Compose down deletes the logs.</desc>
+  <style>
+    text { font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Arial, sans-serif; fill: #171b24; }
+    .m { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; }
+    .h { font-size: 21px; font-weight: 700; } .n { font-size: 16px; font-weight: 600; } .b { font-size: 14.5px; }
+    .s { font-size: 13.5px; } .mut { fill: #525b69; } .w { fill: #fff; }
+    .youT { fill: #0b7378; } .itT { fill: #b83f1a; } .quietT { fill: #5b3fd6; } .goodT { fill: #157a42; } .warnT { fill: #8a5d05; }
+    .page { fill: #f7f9fb; stroke: #dbe1e9; } .panel { fill: #eef1f5; stroke: #cdd4de; } .card { fill: #fff; stroke: #cdd4de; }
+    .you { stroke: #0f9aa0; } .it { stroke: #e4572e; } .quiet { stroke: #7a5cff; } .good { stroke: #1f9d57; } .warn { stroke: #c98a12; }
+    .fy { fill: #0f9aa0; } .fi { fill: #d14b24; } .fq { fill: #6a4cf0; } .fg { fill: #1f9d57; } .fw { fill: #c98a12; }
+    .line { fill: none; stroke-width: 2.2; } .flow { fill: none; stroke-width: 2.4; stroke-dasharray: 8 7; animation: flow 1s linear infinite; }
+    .slow { animation-duration: 1.8s; } .pulse { animation: pulse 2s ease-in-out infinite; }
+    @keyframes flow { to { stroke-dashoffset: -30; } }
+    @keyframes pulse { 50% { opacity: .35; } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0 10 5 0 10z" fill="#525b69"/></marker>
+  </defs>
+  <rect class="page" x="1" y="1" width="898" height="470" rx="14"/>
+  <text class="h" x="28" y="40">What runs where</text>
+  <text class="b mut" x="28" y="63">Everything is on the GPU server except the browser.</text>
+  <rect class="card you" x="24" y="92" width="176" height="112" rx="12" stroke-width="2"/>
+  <text class="n" x="40" y="120">Browser</text>
+  <text class="s mut" x="40" y="142">microphone, camera</text>
+  <text class="s mut" x="40" y="161">tool chart</text>
+  <text class="s m youT" x="40" y="187">:6173/patient</text>
+  <rect class="card" x="256" y="92" width="176" height="112" rx="12" stroke-width="1.5"/>
+  <text class="n" x="272" y="120">LiveKit</text>
+  <text class="s mut" x="272" y="142">carries sound</text>
+  <text class="s mut" x="272" y="161">and picture</text>
+  <text class="s m" x="272" y="187">:8880</text>
+  <rect class="card quiet" x="488" y="92" width="176" height="170" rx="12" stroke-width="2"/>
+  <text class="n" x="504" y="120">Agent</text>
+  <text class="s mut" x="504" y="142">joins the room as a</text>
+  <text class="s mut" x="504" y="161">bot, finds your voice,</text>
+  <text class="s mut" x="504" y="180">runs the tools, writes</text>
+  <text class="s mut" x="504" y="199">the tool chart</text>
+  <text class="s m quietT" x="504" y="245">:8860</text>
+  <rect class="panel" x="720" y="84" width="156" height="264" rx="12" stroke-width="1.5"/>
+  <text class="n" x="734" y="108">Ada, 48 GB</text>
+  <text class="s mut" x="734" y="127">one of these</text>
+  <rect class="card it" x="732" y="140" width="132" height="56" rx="10" stroke-width="2"/>
+  <text class="b" x="744" y="163">5.5</text>
+  <text class="s m mut" x="744" y="183">engine :22456</text>
+  <rect class="card " x="732" y="208" width="132" height="56" rx="10" stroke-width="1.3" stroke-dasharray="5 5"/>
+  <text class="b" x="744" y="231">Qwen / 4.5</text>
+  <text class="s m mut" x="744" y="251">vLLM :8199</text>
+  <rect class="card " x="732" y="276" width="132" height="56" rx="10" stroke-width="1.3" stroke-dasharray="5 5"/>
+  <text class="b" x="744" y="299">4.5 native</text>
+  <text class="s m mut" x="744" y="319">worker :22400</text>
+  <path class="flow you" d="M200 130H252" marker-end="url(#a)"/>
+  <path class="flow you" d="M432 130H484" marker-end="url(#a)"/>
+  <path class="flow you" d="M664 156H728" marker-end="url(#a)"/>
+  <path class="flow it" d="M728 182H668" marker-end="url(#a)"/>
+  <path class="flow it" d="M488 172H436" marker-end="url(#a)"/>
+  <path class="flow it" d="M256 172H204" marker-end="url(#a)"/>
+  <rect class="card" x="256" y="232" width="176" height="56" rx="12" stroke-width="1.4" stroke-dasharray="5 5"/>
+  <text class="b" x="272" y="255">Captions, CPU</text>
+  <text class="s mut" x="272" y="275">your words, chart only</text>
+  <path class="flow quiet slow" d="M488 240H436" marker-end="url(#a)"/>
+  <rect class="panel" x="24" y="318" width="176" height="30" rx="8" stroke-width="1"/>
+  <text class="s youT" x="36" y="338">━ to the model</text>
+  <rect class="panel" x="212" y="318" width="176" height="30" rx="8" stroke-width="1"/>
+  <text class="s itT" x="224" y="338">━ its voice</text>
+  <rect class="panel" x="400" y="318" width="176" height="30" rx="8" stroke-width="1"/>
+  <text class="s quietT" x="412" y="338">━ logs and captions</text>
+  <path class="flow quiet slow" d="M600 262V368" marker-end="url(#a)"/>
+  <rect class="panel" x="24" y="372" width="852" height="80" rx="12" stroke-width="1.5"/>
+  <rect class="card" x="540" y="392" width="130" height="46" rx="10" stroke-width="1.5"/>
+  <text class="b" x="552" y="411">SA_TRACE lines</text>
+  <text class="s mut" x="552" y="429">every event</text>
+  <rect class="card" x="380" y="392" width="116" height="46" rx="10" stroke-width="1.5"/>
+  <text class="b" x="392" y="411">Promtail</text>
+  <text class="s mut" x="392" y="429">labels them</text>
+  <rect class="card" x="234" y="392" width="102" height="46" rx="10" stroke-width="1.5"/>
+  <text class="b" x="246" y="411">Loki</text>
+  <text class="s mut" x="246" y="429">24 hours</text>
+  <rect class="card" x="38" y="392" width="152" height="46" rx="10" stroke-width="1.5"/>
+  <text class="b" x="50" y="411">Grafana :3300</text>
+  <text class="s mut" x="50" y="429">Export :3390</text>
+  <path class="flow quiet slow" d="M540 415H500" marker-end="url(#a)"/>
+  <path class="flow quiet slow" d="M380 415H340" marker-end="url(#a)"/>
+  <path class="flow quiet slow" d="M234 415H194" marker-end="url(#a)"/>
+  <text class="s mut" x="690" y="411">compose down deletes</text>
+  <text class="s mut" x="690" y="429">the logs. Export first.</text>
+
+</svg>

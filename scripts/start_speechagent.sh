@@ -274,6 +274,11 @@ case "$BACKEND" in
   *) die "unknown backend $BACKEND" ;;
 esac
 
+# .env names Qwen on vLLM. The native worker serves only MiniCPM-o 4.5, so point the agent at it.
+if [ "$BACKEND" = native ]; then
+  export MODEL_BACKEND=native MODEL_NAME=openbmb/MiniCPM-o-4_5 MODEL_BASE_URL=http://127.0.0.1:22400
+fi
+
 need_env
 export MC55_YES="$YES"
 

@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="448" viewBox="0 0 900 448" role="img" aria-labelledby="t d">
+  <title id="t">Two lanes in every second of MiniCPM-o 5.5</title>
+  <desc id="d">Ten seconds of a visit, one column a second. While the patient says that they wake at three and have lost fifteen pounds, the silent lane writes two notes. While the model asks about mood, the silent lane asks the observer how the patient looks. The patient hears only the question. A pass is notes that appear while the patient talks. A fail is any announcement, a gap in speech, or a made-up answer.</desc>
+  <style>
+    text { font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Arial, sans-serif; fill: #171b24; }
+    .m { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; }
+    .h { font-size: 21px; font-weight: 700; } .n { font-size: 16px; font-weight: 600; } .b { font-size: 14.5px; }
+    .s { font-size: 13.5px; } .mut { fill: #525b69; } .w { fill: #fff; }
+    .youT { fill: #0b7378; } .itT { fill: #b83f1a; } .quietT { fill: #5b3fd6; } .goodT { fill: #157a42; } .warnT { fill: #8a5d05; }
+    .page { fill: #f7f9fb; stroke: #dbe1e9; } .panel { fill: #eef1f5; stroke: #cdd4de; } .card { fill: #fff; stroke: #cdd4de; }
+    .you { stroke: #0f9aa0; } .it { stroke: #e4572e; } .quiet { stroke: #7a5cff; } .good { stroke: #1f9d57; } .warn { stroke: #c98a12; }
+    .fy { fill: #0f9aa0; } .fi { fill: #d14b24; } .fq { fill: #6a4cf0; } .fg { fill: #1f9d57; } .fw { fill: #c98a12; }
+    .line { fill: none; stroke-width: 2.2; } .flow { fill: none; stroke-width: 2.4; stroke-dasharray: 8 7; animation: flow 1s linear infinite; }
+    .slow { animation-duration: 1.8s; } .pulse { animation: pulse 2s ease-in-out infinite; }
+    @keyframes flow { to { stroke-dashoffset: -30; } }
+    @keyframes pulse { 50% { opacity: .35; } }
+    .head { animation: head 17s linear infinite; }
+    @keyframes head { 0%, 20% { transform: translateX(0); opacity: 0; } 22% { transform: translateX(0); opacity: 1; } 84.4% { transform: translateX(720px); opacity: 1; } 87%, 100% { transform: translateX(720px); opacity: 0; } }
+    .e0 { animation: e0 17s linear infinite; } @keyframes e0 { 0%, 20% { opacity: 1; } 21.5%, 22.0% { opacity: .22; } 23.0%, 100% { opacity: 1; } }
+    .e1 { animation: e1 17s linear infinite; } @keyframes e1 { 0%, 20% { opacity: 1; } 21.5%, 73.2% { opacity: .22; } 74.2%, 100% { opacity: 1; } }
+    .e2 { animation: e2 17s linear infinite; } @keyframes e2 { 0%, 20% { opacity: 1; } 21.5%, 52.6% { opacity: .22; } 53.6%, 100% { opacity: 1; } }
+    .e3 { animation: e3 17s linear infinite; } @keyframes e3 { 0%, 20% { opacity: 1; } 21.5%, 34.5% { opacity: .22; } 35.5%, 100% { opacity: 1; } }
+    .e4 { animation: e4 17s linear infinite; } @keyframes e4 { 0%, 20% { opacity: 1; } 21.5%, 45.4% { opacity: .22; } 46.4%, 100% { opacity: 1; } }
+    .e5 { animation: e5 17s linear infinite; } @keyframes e5 { 0%, 20% { opacity: 1; } 21.5%, 55.7% { opacity: .22; } 56.7%, 100% { opacity: 1; } }
+    .e6 { animation: e6 17s linear infinite; } @keyframes e6 { 0%, 20% { opacity: 1; } 21.5%, 75.7% { opacity: .22; } 76.7%, 100% { opacity: 1; } }
+    .e7 { animation: e7 17s linear infinite; } @keyframes e7 { 0%, 20% { opacity: 1; } 21.5%, 44.5% { opacity: .22; } 45.5%, 100% { opacity: 1; } }
+    .e8 { animation: e8 17s linear infinite; } @keyframes e8 { 0%, 20% { opacity: 1; } 21.5%, 54.8% { opacity: .22; } 55.8%, 100% { opacity: 1; } }
+    .e9 { animation: e9 17s linear infinite; } @keyframes e9 { 0%, 20% { opacity: 1; } 21.5%, 68.5% { opacity: .22; } 69.5%, 100% { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; } .head { display: none; } }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0 10 5 0 10z" fill="#525b69"/></marker>
+  </defs>
+  <rect class="page" x="1" y="1" width="898" height="446" rx="14"/>
+  <text class="h" x="28" y="40">Two lanes in every second</text>
+  <text class="b mut" x="28" y="63">One lane speaks. The other thinks and calls tools, and nobody hears it. Both run at the same time.</text>
+  <rect class="panel" x="128" y="84" width="72" height="268" rx="0" stroke-width="0.6"/>
+  <text class="s mut" x="164.0" y="103" text-anchor="middle">1 s</text>
+  <rect class="card" x="200" y="84" width="72" height="268" rx="0" stroke-width="0.6"/>
+  <text class="s mut" x="236.0" y="103" text-anchor="middle">2 s</text>
+  <rect class="panel" x="272" y="84" width="72" height="268" rx="0" stroke-width="0.6"/>
+  <text class="s mut" x="308.0" y="103" text-anchor="middle">3 s</text>
+  <rect class="card" x="344" y="84" width="72" height="268" rx="0" stroke-width="0.6"/>
+  <text class="s mut" x="380.0" y="103" text-anchor="middle">4 s</text>
+  <rect class="panel" x="416" y="84" width="72" height="268" rx="0" stroke-width="0.6"/>
+  <text class="s mut" x="452.0" y="103" text-anchor="middle">5 s</text>
+  <rect class="card" x="488" y="84" width="72" height="268" rx="0" stroke-width="0.6"/>
+  <text class="s mut" x="524.0" y="103" text-anchor="middle">6 s</text>
+  <rect class="panel" x="560" y="84" width="72" height="268" rx="0" stroke-width="0.6"/>
+  <text class="s mut" x="596.0" y="103" text-anchor="middle">7 s</text>
+  <rect class="card" x="632" y="84" width="72" height="268" rx="0" stroke-width="0.6"/>
+  <text class="s mut" x="668.0" y="103" text-anchor="middle">8 s</text>
+  <rect class="panel" x="704" y="84" width="72" height="268" rx="0" stroke-width="0.6"/>
+  <text class="s mut" x="740.0" y="103" text-anchor="middle">9 s</text>
+  <rect class="card" x="776" y="84" width="72" height="268" rx="0" stroke-width="0.6"/>
+  <text class="s mut" x="812.0" y="103" text-anchor="middle">10 s</text>
+  <text class="n youT" x="28" y="150">You</text>
+  <text class="n itT" x="28" y="206">It says</text>
+  <text class="n quietT" x="28" y="262">Silent lane</text>
+  <text class="n goodT" x="28" y="318">Tool</text>
+  <g class="e0">
+  <rect class="fy" x="129" y="126" width="293.2" height="40" rx="6" stroke-width="1.5"/>
+  <text class="s w" x="136" y="143">“Since March I wake at three every night.</text>
+  <text class="s w" x="136" y="159">I have lost fifteen pounds.”</text>
+  </g>
+  <g class="e1">
+  <rect class="fy" x="719.4" y="126" width="127.6" height="40" rx="6" stroke-width="1.5"/>
+  <text class="s w" x="726.4" y="151">“Low. Most days.”</text>
+  </g>
+  <g class="e2">
+  <rect class="fi" x="481.8" y="182" width="214.0" height="40" rx="6" stroke-width="1.5"/>
+  <text class="s w" x="488.8" y="199">“That sounds exhausting.</text>
+  <text class="s w" x="488.8" y="215">How has your mood been?”</text>
+  </g>
+  <g class="e3">
+  <rect class="fq" x="273.0" y="238" width="109.6" height="40" rx="6" stroke-width="1.5"/>
+  <text class="s w" x="280.0" y="255">note:</text>
+  <text class="s w" x="280.0" y="271">wakes at three</text>
+  </g>
+  <g class="e4">
+  <rect class="fq" x="399.0" y="238" width="102.4" height="40" rx="6" stroke-width="1.5"/>
+  <text class="s w" x="406.0" y="255">note:</text>
+  <text class="s w" x="406.0" y="271">lost 15 pounds</text>
+  </g>
+  <g class="e5">
+  <rect class="fq" x="517.8" y="238" width="142.0" height="40" rx="6" stroke-width="1.5"/>
+  <text class="s w" x="524.8" y="255">ask the observer:</text>
+  <text class="s w" x="524.8" y="271">how does he look?</text>
+  </g>
+  <g class="e6">
+  <rect class="fq" x="748.2" y="238" width="98.8" height="40" rx="6" stroke-width="1.5"/>
+  <text class="s w" x="755.2" y="255">thinks: a flat</text>
+  <text class="s w" x="755.2" y="271">voice</text>
+  </g>
+  <g class="e7">
+  <rect class="fg" x="388.2" y="294" width="26.8" height="40" rx="6" stroke-width="1.5"/>
+  <text class="s w" x="395.2" y="319">✓</text>
+  </g>
+  <g class="e8">
+  <rect class="fg" x="507.0" y="294" width="26.8" height="40" rx="6" stroke-width="1.5"/>
+  <text class="s w" x="514.0" y="319">✓</text>
+  </g>
+  <g class="e9">
+  <rect class="fg" x="665.4" y="294" width="73.6" height="40" rx="6" stroke-width="1.5"/>
+  <text class="s w" x="672.4" y="319">looking…</text>
+  </g>
+  <g class="head"><path d="M128 84V352" stroke="#171b24" stroke-width="2"/><circle cx="128" cy="84" r="5" fill="#171b24"/></g>
+  <rect class="card good" x="24" y="370" width="418" height="58" rx="10" stroke-width="2"/>
+  <text class="n goodT" x="40" y="394">Pass</text>
+  <text class="b" x="88" y="394">Notes appear while you talk. Its next words</text>
+  <text class="b" x="40" y="415">sound as if nothing had happened.</text>
+  <rect class="card it" x="458" y="370" width="418" height="58" rx="10" stroke-width="2"/>
+  <text class="n itT" x="474" y="394">Fail</text>
+  <text class="b" x="514" y="394">“Let me write that down.” Any announcement,</text>
+  <text class="b" x="474" y="415">a gap in its speech, or a made-up answer.</text>
+
+</svg>
