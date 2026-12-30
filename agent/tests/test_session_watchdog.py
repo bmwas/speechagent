@@ -9,6 +9,7 @@ import os
 import sys
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "src"
@@ -653,6 +654,34 @@ class PlayoutGapTests(unittest.TestCase):
         self.assertTrue(p._buffering)
         self.assertEqual(p._buffering_t0, 0.0)
         self.assertEqual(p._turn_pushes, 1)
+
+    def test_first_second_of_55_does_not_run_dry(self) -> None:
+        """Three seconds of speech, one a second, the first beginning with 0.3 s of silence, as in the visit of 30 December."""
+        import array
+
+        import audio
+
+        rate = audio.WEBRTC_RATE
+        first = array.array("h", [0] * int(rate * 0.3) + [8000] * int(rate * 0.7)).tobytes()
+        body = array.array("h", [8000] * rate).tobytes()
+
+        def hole_ms(trim: bool) -> int:
+            now = [100.0]
+            with patch.object(audio.time, "monotonic", lambda: now[0]):
+                p = audio.ClockedPlayout(trim_start=trim)
+                p.source_active = True
+                loud = []
+                for tick in range(190):
+                    now[0] = 100.0 + tick * 0.02
+                    if tick in (0, 50, 100):
+                        p.push(first if tick == 0 else body, rate)
+                    frame = p.take_frame(now[0])
+                    loud.append(bool(frame) and audio.pcm_rms(frame) > 1000)
+            spoken = loud[loud.index(True) : len(loud) - loud[::-1].index(True)]
+            return spoken.count(False) * 20
+
+        self.assertGreaterEqual(hole_ms(True), 200)
+        self.assertLessEqual(hole_ms(False), 20)
 
 
 if __name__ == "__main__":

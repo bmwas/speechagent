@@ -23,6 +23,7 @@ from minicpm55 import engine_configure, engine_health
 from qwen_omni import probe_model_server, probe_video_stream
 from tokens import livekit_url, token_for_user
 from trace import trace, trace_exc, trace_stream
+from visits import VISIT
 from voices import (
     DEFAULT_VOICE_ID,
     VoiceNotFound,
@@ -469,6 +470,9 @@ async def livekit_token(request: Request):
         except QwenSpeakerNotFound as exc:
             trace_stream("speech", "voice.validate_fail", error=str(exc)[:200], room=room_id)
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    script = (request.query_params.get("script") or "").strip()
+    if script and script not in VISIT:
+        return JSONResponse({"ok": False, "error": f"There is no visit called '{script[:40]}'."}, status_code=400)
     lk_ok, lk_detail = await livekit_tcp_ok()
     if not lk_ok:
         trace_stream("speech", "error.livekit_down", detail=lk_detail)
@@ -534,12 +538,18 @@ async def livekit_token(request: Request):
                 },
                 status_code=409,
             )
+        if script and bot is not None and bot._running and getattr(getattr(bot, "script", None), "visit", None) is not VISIT[script]:
+            return JSONResponse(
+                {"ok": False, "error": "Another conversation is still open in this room. Disconnect it first; a visit loads its instructions at the start."},
+                status_code=409,
+            )
         _humans.setdefault(room_id, set()).add(identity)
         if bot is None or not bot._running:
             bot = SpeechSession(
                 room_id,
                 on_stopped=lambda rid=room_id: _forget_bot(rid),
                 voice_id=voice_id,
+                script=script,
             )
             _bots[room_id] = bot
             try:
@@ -617,6 +627,44 @@ async def api_tool_chart(request: Request):
         return {"ok": False, "error": "no tool chart", "room": room_id}
     after = request.query_params.get("after") or "0"
     return chart.since(request.query_params.get("visit") or "", int(after) if after.isdigit() else 0)
+
+
+def _script(room_id: str) -> Any:
+    return getattr(_bots.get(room_id), "script", None)
+
+
+@app.get("/api/script")
+async def api_script(request: Request):
+    """The visit being played in this room: the present scene, and what the chart shows of it."""
+    run = _script(request.query_params.get("room") or "default")
+    return run.state() if run is not None else {"ok": False, "error": "no visit is being played"}
+
+
+@app.post("/api/script/step")
+async def api_script_step(request: Request):
+    """The tester begins a scene, or goes on to its next line. Only scenes of the loaded visit, never free text."""
+    body = await request.json()
+    run = _script(str(body.get("room") or "default"))
+    if run is None:
+        return JSONResponse({"ok": False, "error": "no visit is being played"}, status_code=409)
+    if body.get("start"):
+        try:
+            run.start(str(body.get("scene") or ""), bool(body.get("other_words")))
+        except KeyError:
+            return JSONResponse({"ok": False, "error": "that scene is not in this visit"}, status_code=400)
+    beat = body.get("beat")
+    await run.step(beat if isinstance(beat, int) else 0)
+    return run.state()
+
+
+@app.post("/api/script/done")
+async def api_script_done(request: Request):
+    """The tester's verdict on a scene, for the logs."""
+    body = await request.json()
+    run = _script(str(body.get("room") or "default"))
+    if run is None:
+        return JSONResponse({"ok": False, "error": "no visit is being played"}, status_code=409)
+    return run.done(str(body.get("verdict") or ""), str(body.get("note") or ""))
 
 
 @app.get("/api/live")

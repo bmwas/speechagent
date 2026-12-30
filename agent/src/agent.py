@@ -10,14 +10,16 @@ import time
 from audio import ClockedPlayout, LinearResampler, MODEL_RATE
 from barge_in import make_vad
 from duplex_model import MiniCPMDuplexEngine
-from minicpm55 import MiniCPM55Engine
+from minicpm55 import MiniCPM55Engine, load_prompt
 from livekit_room import LiveKitBotRoom, cancel_task_robust
+from mse_desk import MseDesk
 from native_minicpm import NativeMiniCPMEngine
 from qwen_omni import QwenOmniEngine
 from session_score import SessionScore, TurnSample
 from tokens import BOT_IDENTITY, token_for_bot
 from trace import RateLimiter, StreamMeter, hires_enabled, set_session_id, set_trace_id, trace, trace_dbg, trace_exc, trace_stream
 from video import FrameSampler
+from visits import VISIT, ScriptRun, orders
 from voices import DEFAULT_VOICE_ID, asset_path, resolve_voice
 from qwen_speakers import default_qwen_speaker_id, resolve_qwen_speaker
 from voices55 import resolve as resolve_voice55
@@ -67,10 +69,11 @@ def system_prompt() -> str:
 
 
 class SpeechSession:
-    def __init__(self, room_id: str, on_stopped=None, *, voice_id: str = "") -> None:
+    def __init__(self, room_id: str, on_stopped=None, *, voice_id: str = "", script: str = "") -> None:
         self.room_id = room_id
         self.session_id = f"lk-{room_id}"
         self._on_stopped = on_stopped
+        self.script: ScriptRun | None = None
         self.model_name = os.environ.get("MODEL_NAME", "openbmb/MiniCPM-o-4_5")
         self.minicpm = is_minicpm(self.model_name)
         prompt = system_prompt()
@@ -87,7 +90,15 @@ class SpeechSession:
         if self.v55:
             # Its prompt comes from MC55_PROMPT_FILE; AGENT_SYSTEM_PROMPT was written for 4.5.
             self.voice_id = resolve_voice55(voice_id).id
-            self.engine = MiniCPM55Engine(voice_id=self.voice_id)
+            visit = VISIT.get(script)
+            if visit is None:
+                self.engine = MiniCPM55Engine(voice_id=self.voice_id)
+            else:  # one of the nine visits of /examples: its standing orders go in the way the scripted tests add them
+                self.engine = MiniCPM55Engine(
+                    load_prompt() + orders(visit), self.voice_id, opening=None if visit.opening else False
+                )
+                if isinstance(self.engine.tools, MseDesk):
+                    self.script = ScriptRun(visit, self.engine)
         elif self.minicpm:
             # MiniCPM: validate against WAV catalog
             spec = resolve_voice(voice_id or DEFAULT_VOICE_ID)
@@ -115,7 +126,7 @@ class SpeechSession:
             "minicpm55" if self.v55 else "native" if self.native else "minicpm" if self.minicpm else "qwen"
         )
         self.vad = make_vad(stop_secs=vad_stop)
-        self.playout = ClockedPlayout()
+        self.playout = ClockedPlayout(trim_start=not isinstance(self.engine, MiniCPM55Engine))
         if self.minicpm:
             self.frames = FrameSampler()
         else:

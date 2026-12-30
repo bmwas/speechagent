@@ -37,6 +37,7 @@ speechagent/
     voices55.py               SophonV2 voice catalog for 5.5
     mse_desk.py               the ten tools of 5.5, their rules, msestream's form of each call
     mse_cases.py              the 49 cases; prints docs/MINICPM55_CASES.md
+    visits.py                 the nine test visits: order, reasons, scenes, live checks; writes frontend/src/visits.json
     mc55_scenes.py            the drawn patient
     mc55_bench.py             runs and scores the scripted tests
     duplex_style.py           how 5.5 is told to use its silent lane
@@ -55,6 +56,9 @@ speechagent/
     src/VoicePicker.tsx       choice of voice
     src/FloorMetrics.tsx      who is speaking, seconds, memory
     src/ToolChart.tsx, toolChart.ts   the tool chart
+    src/Examples.tsx, Visits.tsx   `/examples`: which visit to play and why; all single lines
+    src/ScriptCoach.tsx       a visit on `/patient?script=…`: lines, checks, verdict
+    src/visits.ts             types and results of the visits (kept in the browser)
     src/SessionLab.tsx        model, network, last turn, whole session
   livekit/                    SFU config + entrypoint
   model-server/entrypoint.sh  MODEL_NAME → vllm serve --omni
@@ -85,10 +89,13 @@ The page reaches them under its own address; `serve.mjs` passes `/api` and `/hea
 | `GET /health` | is the agent up, which model, which rooms |
 | `GET /api/ready` | may the page connect, and if not, why |
 | `GET /api/voices` | the voices of the running model |
-| `POST /api/livekit/token` | a room token. Starts the bot. `?voice=` is required for the patient role; missing voice is 400 and no bot starts |
+| `POST /api/livekit/token` | a room token. Starts the bot. `?voice=` is required for the patient role; missing voice is 400 and no bot starts. `?script=` loads a test visit |
 | `POST /api/livekit/leave` | ends the visit when the last person has left |
 | `GET /api/live` | what is happening now, for the strip and the Session Lab |
 | `GET /api/tools/chart?room=&visit=&after=` | the tool chart: only what changed since `after`. The last visit stays readable |
+| `GET /api/script?room=` | the test visit being played: scene, checks, what it said |
+| `POST /api/script/step` | begin a scene (`scene`, `start`, `other_words`) or go to its next line (`beat`). Only scenes of the loaded visit |
+| `POST /api/script/done` | the tester's `verdict` and `note`, for the logs |
 | `GET :22455/health`, `POST :22455/config` | the 5.5 engine: state; change voice or mode. On the server only |
 
 None of them asks for a login. Keep the ports inside the lab network.

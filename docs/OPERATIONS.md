@@ -232,7 +232,7 @@ MiniCPM-o 4.5 is three colocated stages and needs a **clear 48 GB Ada**. `gpu-fr
 | `QWEN_VIDEO_MAX_SIDE` | `448` | Qwen JPEG long-side cap (3B token budget) |
 | `TRACE_DEBUG` | `1` | Extra debug traces (VAD edges). Dropped video/audio chunks are not logged. |
 | `STREAM_TRACE` | `1` | Realtime pipeline traces (`lane=stream`) for the Grafana **Realtime stream** dashboard |
-| `TRACE_HIRES` | `1` | Every packet/frame plus 10 Hz state samples for chopping debug. Grafana: **Audio pipeline debug**. Set `0` for aggregation. |
+| `TRACE_HIRES` | `0` | `1` adds every packet/frame plus 10 Hz state samples, to find chopped sound. Grafana: **Audio pipeline debug**. A five-minute visit is then over 60 MB of logs. |
 | `TRACE_ASYNC_WRITE` | `1` | Batch trace writes off the realtime event loop; required for continuous frame-level logging |
 | `GPU_STATS_INTERVAL_S` | `2` | `nvidia-smi` sample period (`gpu.sample`) |
 | `GPU_STATS_SUMMARY_S` | `30` | Rolling 1m/5m/15m stats line (`gpu.summary`) |

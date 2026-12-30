@@ -25,6 +25,7 @@ type Props = {
   insecure: boolean;
   host: string;
   onEnter: () => void;
+  brief?: ReactNode;
 };
 
 type Check = {
@@ -57,6 +58,7 @@ export default function Greenroom({
   insecure,
   host,
   onEnter,
+  brief,
 }: Props) {
   const admit = Boolean(ready?.admit);
   const items = checks(ready, signalOk, voiceChosen);
@@ -90,6 +92,7 @@ export default function Greenroom({
         <p className="greenroom-kicker">greenroom</p>
         <h1 id="greenroom-title">{title}</h1>
         <p className="muted">{detail}</p>
+        {brief}
         {ready?.model ? <p className="greenroom-model">Model: {ready.model}</p> : null}
         <ol className="greenroom-checks">
           {items.map((item) => (

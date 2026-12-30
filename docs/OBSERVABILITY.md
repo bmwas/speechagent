@@ -90,6 +90,7 @@ Promtail parses the prefix, labels `agent` + `event` + `lane`, and stores `sessi
 | `mc55.filler` / `mc55.leak` | It announced its silent work ("let me check") / said a tool's name or a colleague's role aloud |
 | `mc55.look` / `mc55.steer` | `look_closer` enlarged one part of the picture for 4 s / private guidance was injected |
 | `mc55.case_start` / `mc55.case_pass` / `mc55.case_fail` / `mc55.test_done` | One of the 49 cases started, passed, or failed, then the set total |
+| `mc55.scene` / `mc55.scene_cue` / `mc55.scene_done` | Test visit from `/examples`: a scene began / a finding or instruction went in / the tester's verdict beside the chart's |
 | `mc55.rehearse_start` / `mc55.rehearse_done` | Stand-in run of the cases (no GPU) |
 | `vad.bot_cut_in` | 5.5 began in a pause, the patient went on, and we silenced it |
 | `mc55.reconnect` / `mc55.open_retry` / `mc55.warning` | Engine drop, camera late, or engine warning |

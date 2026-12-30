@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import data from "./examples.json";
+import Visits from "./Visits";
 
 type PageKind = "yes" | "partial" | "scripted";
 type Mark = "pass" | "fail" | "";
@@ -123,7 +124,37 @@ function ExampleCard({
   );
 }
 
+/** /examples: the visits to play, and every single line behind them. */
 export default function Examples() {
+  const [lines, setLines] = useState(window.location.hash === "#lines");
+  const open = (on: boolean) => {
+    setLines(on);
+    window.history.replaceState(null, "", on ? "#lines" : window.location.pathname);
+  };
+  return (
+    <div className="shell examples">
+      <div className="eyebrow">
+        speechagent · /examples · <a href="/patient">free talk</a>
+      </div>
+      <h1>You are the patient</h1>
+      <p className="muted">
+        Choose a visit and press Play. The page gives you your lines one by one, sets up what the tools will answer, and checks the
+        tool chart while you talk. You judge what you hear.
+      </p>
+      <div className="tabs">
+        <button type="button" className={lines ? "" : "on"} aria-pressed={!lines} onClick={() => open(false)}>
+          Visits
+        </button>
+        <button type="button" className={lines ? "on" : ""} aria-pressed={lines} onClick={() => open(true)}>
+          All {data.examples} lines
+        </button>
+      </div>
+      {lines ? <Library /> : <Visits />}
+    </div>
+  );
+}
+
+function Library() {
   const cards = data.cards as Card[];
   const [setFilter, setSetFilter] = useState("all");
   const [pageFilter, setPageFilter] = useState("all");
@@ -155,21 +186,11 @@ export default function Examples() {
   }, [cards, setFilter, pageFilter, markFilter, query, scores]);
 
   return (
-    <div className="shell">
-      <div className="examples-head">
-        <div>
-          <div className="eyebrow">speechagent · /examples</div>
-          <h1>Examples</h1>
-          <p className="muted">
-            One card per spoken or acted example. {data.examples} examples from {data.cases} cases.
-            Score them on the live chart at <a href="/patient">/patient</a>. Pass / Fail stays in this
-            browser.
-          </p>
-        </div>
-        <nav className="examples-nav">
-          <a href="/patient">Live chart</a>
-        </nav>
-      </div>
+    <>
+      <p className="muted">
+        For looking something up, or for trying one line in <a href="/patient">free talk</a>. {data.examples} lines from {data.cases}{" "}
+        cases. These marks are separate from those of the visits and stay in this browser.
+      </p>
       <div className="examples-filters">
         <label>
           set
@@ -223,6 +244,6 @@ export default function Examples() {
           />
         ))}
       </div>
-    </div>
+    </>
   );
 }

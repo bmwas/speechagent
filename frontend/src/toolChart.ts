@@ -20,7 +20,7 @@ export type Step = {
 export type Row = {
   n: number;
   rev: number;
-  kind: "call" | "thought" | "finding" | "guidance" | "announced";
+  kind: "call" | "thought" | "finding" | "guidance" | "announced" | "scene";
   t: number;
   during: During;
   text?: string;

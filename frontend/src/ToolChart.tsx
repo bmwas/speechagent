@@ -107,9 +107,10 @@ function save(name: string, type: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-type Props = { connected: boolean; room: string; camera: RefObject<HTMLVideoElement | null> };
+/** ``focus``: a row that something else on the page points at. */
+type Props = { connected: boolean; room: string; camera: RefObject<HTMLVideoElement | null>; focus?: { n: number } | null };
 
-export default function ToolChart({ connected, room, camera }: Props) {
+export default function ToolChart({ connected, room, camera, focus }: Props) {
   const chart = useToolChart(connected, room);
   const pictures = useCamera(camera, chart, connected);
   const [tab, setTab] = useState<"chart" | "tools">("chart");
@@ -126,6 +127,15 @@ export default function ToolChart({ connected, room, camera }: Props) {
     setShown(PAGE);
     setTool("");
   }, [visit]);
+
+  useEffect(() => {
+    if (!focus) return;
+    setTab("chart");
+    setOnlyCalls(false);
+    setShown(10_000);
+    setPicked(focus.n);
+    list.current?.closest("section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [focus]);
 
   // Moves the list only, so the time line stays in sight.
   useEffect(() => {
@@ -258,6 +268,7 @@ const KIND: Record<Exclude<Row["kind"], "call">, string> = {
   finding: "Finding sent in",
   guidance: "Guidance sent in",
   announced: "Announced its silent work",
+  scene: "Scene",
 };
 
 /** A thought, something sent in, or a voice: one line, with what came before it. */
@@ -272,7 +283,7 @@ function Line({ x, picked }: { x: Row | Span; picked: boolean }) {
       <span className="slip-when">{stamp(x.t)}</span>
       <b>{title}</b>
       <span>
-        {!voice && x.name && x.name !== "opening" ? `${label(x.name)}: ` : ""}
+        {!voice && x.name && x.name !== "opening" && x.kind !== "scene" ? `${label(x.name)}: ` : ""}
         {text}
         {voice && x.cut ? " (cut off by you)" : ""}
         {why && <small>After: {why}</small>}
@@ -436,7 +447,8 @@ function Timeline({ chart, picked, onPick }: { chart: Chart; picked: number; onP
   for (let t = Math.max(0, Math.floor(from / step) * step); t <= Math.min(to, width / px); t += step) ticks.push(t);
 
   const place = (a: number, b: number, least = 3) => ({ left: a * px, width: Math.max(least, (b - a) * px) });
-  const marks = rows.filter((r) => r.kind !== "call" && seen(r.t, r.t_done ?? r.t));
+  const marks = rows.filter((r) => r.kind !== "call" && r.kind !== "scene" && seen(r.t, r.t_done ?? r.t));
+  const scenes = rows.filter((r) => r.kind === "scene" && seen(r.t, r.t + 200 / px));
   const pickedOne = rows.find((r) => r.n === picked) ?? spans.find((s) => s.n === picked);
   const told = over ?? pickedOne;
 
@@ -483,6 +495,11 @@ function Timeline({ chart, picked, onPick }: { chart: Chart; picked: number; onP
             {ticks.map((t) => (
               <span key={t} className="tick" style={{ left: t * px }}>
                 {stamp(t)}
+              </span>
+            ))}
+            {scenes.map((r) => (
+              <span key={r.n} className="time-scene" style={{ left: r.t * px }}>
+                <b>{r.text?.split(".")[0]}</b>
               </span>
             ))}
             {!chart.ended && <span className="time-now" style={{ left: now * px }} />}

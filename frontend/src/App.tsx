@@ -15,6 +15,8 @@ import FloorMetrics from "./FloorMetrics";
 import SessionLab from "./SessionLab";
 import ToolChart from "./ToolChart";
 import Greenroom, { type Admission } from "./Greenroom";
+import ScriptCoach from "./ScriptCoach";
+import { findVisit } from "./visits";
 import {
   FALLBACK_VOICES_MINICPM,
   loadStoredVoiceId,
@@ -25,6 +27,8 @@ import {
 
 const ROOM = "default";
 const PATH = "/patient";
+/** The visit chosen on /examples, if any: /patient?script=story */
+const VISIT = findVisit(new URLSearchParams(window.location.search).get("script"));
 
 const AUDIO_CONSTRAINTS: MediaTrackConstraints = {
   channelCount: 1,
@@ -182,6 +186,7 @@ export default function App() {
   const [ready, setReady] = useState<Admission | null>(null);
   const [needGesture, setNeedGesture] = useState(false);
   const [leftOnPurpose, setLeftOnPurpose] = useState(false);
+  const [focus, setFocus] = useState<{ n: number } | null>(null);
   const [signalOk, setSignalOk] = useState(false);
   const [signalDetail, setSignalDetail] = useState("checking browser socket");
   const connectingRef = useRef(false);
@@ -292,6 +297,19 @@ export default function App() {
     };
   }, [httpPage, insecure, lkOn, state]);
 
+  // Going on to the next visit loads a new page. The room has to be free by then.
+  useEffect(() => {
+    const leave = () => {
+      if (!lkIdentityRef.current) return;
+      navigator.sendBeacon(
+        "/api/livekit/leave",
+        new Blob([JSON.stringify({ room: ROOM, identity: lkIdentityRef.current })], { type: "application/json" }),
+      );
+    };
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, []);
+
   const attachRemote = (track: RemoteTrack) => {
     if (track.kind === Track.Kind.Audio && remoteAudioRef.current) {
       try {
@@ -368,7 +386,7 @@ export default function App() {
       localTracks = await acquireLocalTracks();
       const micTrack = localTracks.find((t) => t.kind === Track.Kind.Audio);
       const micDeviceId = micTrack?.mediaStreamTrack.getSettings().deviceId;
-      const tokenUrl = `/api/livekit/token?role=patient&room=${ROOM}&consent=1&voice=${encodeURIComponent(voiceId)}`;
+      const tokenUrl = `/api/livekit/token?role=patient&room=${ROOM}&consent=1&voice=${encodeURIComponent(voiceId)}${VISIT ? `&script=${VISIT.id}` : ""}`;
       const r = await fetch(tokenUrl, {
         method: "POST",
         signal: AbortSignal.timeout(20000),
@@ -598,16 +616,22 @@ export default function App() {
       <div className="patient-layout has-lab">
         <div className="patient-main">
           <div className="eyebrow">
-            speechagent · livekit · /patient · <a href="/examples">examples</a>
+            speechagent · livekit · /patient · <a href="/examples">test visits</a>
           </div>
+          {VISIT ? (
+            <ScriptCoach visit={VISIT} connected={lkOn} room={ROOM} camera={localRef} onRow={(n) => setFocus({ n })} />
+          ) : (
+          <>
           <h1>Talk to the agent</h1>
           <p className="muted">
             Headphones on. Pick a voice in the greenroom, then Enter. LiveKit and the agent stay closed
             until you choose one.
             {model ? ` Model: ${model}.` : ""}
-            {voiceName ? ` Voice: ${voiceName}.` : ""} Qualitative examples are cards on{" "}
+            {voiceName ? ` Voice: ${voiceName}.` : ""} To test it with a script, choose a visit on{" "}
             <a href="/examples">/examples</a>.
           </p>
+          </>
+          )}
           {insecure || httpPage ? (
             <div className="warn">
               Stay on <code>https://{host}{PATH}</code> — Advanced → Proceed — then reload. HTTP is not
@@ -633,7 +657,7 @@ export default function App() {
             <span className="status">transport: {state}</span>
           </div>
           <FloorMetrics connected={lkOn} room={ROOM} />
-          <ToolChart connected={lkOn} room={ROOM} camera={localRef} />
+          <ToolChart connected={lkOn} room={ROOM} camera={localRef} focus={focus} />
           {error && !lkOn ? <p className="muted">error: {error}</p> : null}
           <div className="previews">
             <div className="tile">
@@ -664,6 +688,16 @@ export default function App() {
           insecure={insecure || httpPage}
           host={host}
           onEnter={() => void connect()}
+          brief={
+            VISIT && (
+              <div className="brief">
+                <b>{VISIT.title}</b>
+                <p>{VISIT.question}</p>
+                {VISIT.props.length > 0 && <p>Have ready: {VISIT.props.join("; ")}.</p>}
+                <a href="/examples">Choose another visit</a>
+              </div>
+            )
+          }
         />
       ) : null}
     </div>

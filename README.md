@@ -50,6 +50,8 @@ scripts/start_speechagent.sh up
 
 Both stop whatever else uses the Ada, SophonV2 included. Then, on a laptop in the same network, open `https://<server>:6173/patient`, accept the certificate, put headphones on, pick a voice, then Enter. LiveKit and the agent stay closed until a voice is chosen.
 
+To know what to test and why, open **`/examples`** instead: say what you changed, and it gives you a short visit to play, line by line, with the checks beside it.
+
 | Do this | A good model |
 |---|---|
 | Talk for half a minute about how you have been | writes notes while you talk, and says nothing until you have finished |
@@ -65,6 +67,12 @@ The **tool chart** on the page shows what led to every call and what came of it.
 ![The chain behind a tool call: you said, it thought, it called, the tool returned, the model got the result, it said.](docs/diagrams/causal-chain.svg)
 
 More: [the tool chart](docs/MINICPM55.md#watch-it-on-the-page), [logs and queries](docs/OBSERVABILITY.md).
+
+## Test it yourself
+
+![How a test visit goes: say why you are testing, play the line on the page, see the checks from the tool chart, judge by ear.](docs/diagrams/hand-test-loop.svg)
+
+Nine visits cover all 49 cases. After a rebuild one of them is enough, about 3 minutes; to decide about SophonV2, play all nine, about 48 minutes. [How it works](docs/MINICPM55.md#play-a-test-visit).
 
 ## Run the tests
 
@@ -95,7 +103,7 @@ No speech recognition, language model and voice in a row: one model takes in sou
 | Open | Address |
 |---|---|
 | Talk to it | `https://<server>:6173/patient` |
-| Qualitative examples (one card each) | `https://<server>:6173/examples` |
+| Test visits: what to say, in which order, and why | `https://<server>:6173/examples` |
 | Grafana (dashboard **Agent traces**) | `http://<server>:3300` |
 | Admin (logs, /patient, /examples) | `http://<server>:3390` |
 

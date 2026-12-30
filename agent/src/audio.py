@@ -158,7 +158,10 @@ class ClockedPlayout:
     are silence rather than a rebuffer.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, trim_start: bool = True) -> None:
+        # MiniCPM-o 5.5 sends one second of sound a second. Cutting the silence off its first second
+        # makes the voice start sooner and then run dry in mid-sentence, so there it stays on.
+        self._trim_start = trim_start
         self._ring = bytearray()
         self._resampler: LinearResampler | None = None
         self._last_push = 0.0
@@ -282,7 +285,8 @@ class ClockedPlayout:
         rate = int(sample_rate) or WEBRTC_RATE
         first = self._first_push
         if self._first_push:
-            pcm = trim_leading_silence(pcm)
+            if self._trim_start:
+                pcm = trim_leading_silence(pcm)
             self._first_push = False
         if rate != WEBRTC_RATE:
             if self._resampler is None or self._resampler.dst_rate != WEBRTC_RATE:

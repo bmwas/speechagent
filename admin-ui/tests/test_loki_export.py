@@ -440,6 +440,7 @@ class DashboardContractTests(unittest.TestCase):
         self.assertIn("/patient", dash)
         self.assertIn('id="examples-link"', dash)
         self.assertIn("/examples", dash)
+        self.assertIn("test visits", dash)
         patient = dash[dash.index('id="patient-link"') : dash.index("Open /patient")]
         examples = dash[dash.index('id="examples-link"') : dash.index("Open /examples")]
         self.assertIn('target="_blank"', patient)

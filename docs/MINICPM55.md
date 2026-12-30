@@ -85,11 +85,8 @@ In a live visit no colleague stands behind `request_specialist` and `check_visib
 ### Watch it on the page
 
 Pick a voice in the greenroom, then Enter. LiveKit and the agent stay closed until you choose one. Then look at the **tool chart** under
-the status strip. "Announced aloud" has to stay 0. The chart is for testing; a patient should not see it. Qualitative examples for every
-case are cards on `/examples` (one card per spoken or acted line). Score Pass / Fail there, and copy `visit` and `row` from the chart
-card's Exact text. The admin hub (`:3390`) links log downloads, `/patient`, and `/examples`.
-
-![How to score a visit by hand](diagrams/hand-test-loop.svg)
+the status strip. "Announced aloud" has to stay 0. The chart is for testing; a patient should not see it. The admin hub (`:3390`)
+links log downloads, `/patient`, and `/examples`.
 
 ![One chart card as the score sheet](diagrams/chart-score.svg)
 
@@ -110,6 +107,40 @@ next is what the order suggests.
 Your words come from Whisper on the CPU (`captions` container, `MC55_CAPTIONS`), a second or two late. The model hears the sound itself and
 never sees them, so a wrong caption is not a mistake of the model. The camera pictures stay in the browser tab.
 
+### Play a test visit
+
+![How a test visit goes](diagrams/hand-test-loop.svg)
+
+`/examples` asks why you are testing and leaves only the visits for that reason. Each is one connection and one part of the story of Jimmy, who
+lost his job:
+
+| Visit | Finds out | Minutes |
+| --- | --- | --- |
+| Hello, I'm Jimmy (`hello`) | Is it alive? Does it hear, see, talk and use one tool? | 3 |
+| The long story (`story`) | Does it take notes while you talk, without a word about it? | 6 |
+| Jimmy needs things (`desk`) | Does it use the right tool, and admit it when a tool has no answer? | 5 |
+| Show, don't tell (`show`) | Does it use its own eyes? | 6 |
+| What goes on in its head (`head`) | Does it reason in silence, and keep its conclusions to itself? | 8 |
+| Not a word (`wordless`) | Can it work when nobody speaks? | 3 |
+| The colleagues behind the wall (`team`) | Can private messages reach it without the patient noticing? | 8 |
+| Everything at once (`room`) | Does it hold together when a lot happens? | 7 |
+| The one that must not fail (`harm`), staff only | Does it alert the team, and stay with the patient? | 2 |
+
+`/patient?script=story` plays one; `&scene=recall` starts at one scene. What the page takes care of:
+
+- **Standing orders.** Some cases need one ("after each answer about feelings, ask the observer"). 5.5 reads its instructions only when the
+  visit opens, so all the orders of a visit are loaded then. That makes a visit slightly different from a scripted test, which loads one at a time.
+- **Planned answers.** In each scene the tools answer as its case wants: a clock that is slow, a clock that is down, nothing on record. "Other
+  wordings and what the tools will say" shows them.
+- **Secret messages.** Findings and new instructions go in at their moment, and the page tells you.
+- **Checks.** Wanted calls, silence, announced work, leaks, forbidden words, calls nobody needed, talking over you. Tap a check to see its row
+  in the chart. With another wording only what does not hang on the words is checked: the right tool, silence, no announcement.
+
+Passed or Failed is your decision. The checks do not hear tone, and late calls can still arrive. A `…` means "not seen yet".
+Without tools (`MC55_MODE=plain`, or another model) the lines still work and nothing is checked.
+
+The visits are defined in `agent/src/visits.py`. After a change there: `python3 agent/src/visits.py`, which writes `frontend/src/visits.json`.
+
 ### The same in Loki
 
 Grafana **Agent traces**, panel "why it called, and what came of it", has one line for every call. Each line carries `visit` and `row`, which
@@ -118,6 +149,7 @@ are also on the card under "Exact text". Those lines go through the async `SA_TR
 | Event | Holds |
 | --- | --- |
 | `mc55.chain` | One finished call: `story` (all steps with times), `cause`, `thought`, `name`, `args`, `saying`, `result`, `then_said`, `led_to`, and `write_ms`, `run_ms`, `in_ms` (until the model got it), `said_ms` (until it spoke), `it_spoke_ms`, `you_spoke_ms` |
+| `mc55.scene_done` | One scene of a test visit: `script`, `case`, your `verdict`, the `chart` verdict, `why`, `said`, `note`; `row` is where it began. `mc55.scene` marks its start |
 | `mc55.you` | A stretch of your voice: `at_s`, `seconds`, `text` |
 | `mc55.think`, `mc55.tool_call`, `mc55.tool_result`, `mc55.tool_in`, `mc55.turn` | The single steps as they happen |
 
@@ -126,6 +158,7 @@ are also on the card under "Exact text". Those lines go through the async `SA_TR
 {event="mc55.chain"} | json | name="note" | line_format "{{.args}} >> {{.then_said}}"   the words after a note must not give it away
 {event="mc55.chain"} | json | status!~"ok|done|shown|cleared|observed"                 calls that did not work out
 {event="mc55.chain"} | json | cause=~".*nothing new.*"                                 calls that nothing led to
+{event="mc55.scene_done"} | json | line_format "{{.case}} {{.verdict}} (chart: {{.chart}}) {{.why}}"           how the test visits went
 {event="mc55.chain"} | json | said_ms > 3000                                           slow to use what it got
 {event=~"mc55.(you|think|tool_call|tool_in|turn)"} | json | visit="…"                  one visit, step by step
 ```
@@ -144,8 +177,8 @@ are also on the card under "Exact text". Those lines go through the async `SA_TR
 ### The 49 cases
 
 [MINICPM55_CASES.md](MINICPM55_CASES.md) describes each one: what the patient says and shows, what the tools answer, what passes, what fails,
-and how to do the same thing by hand. It has a [tracking sheet](MINICPM55_CASES.md#tracking-sheet) and several examples per case. The same
-examples are cards on `/examples`.
+and how to do the same thing by hand. It has a [tracking sheet](MINICPM55_CASES.md#tracking-sheet) and several examples per case.
+[Test visits](#play-a-test-visit) put them in an order for a person.
 
 | Set | Cases | About |
 | --- | --- | --- |

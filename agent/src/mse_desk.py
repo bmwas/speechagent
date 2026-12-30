@@ -152,7 +152,11 @@ def rules(names: list[str]) -> str:
     if silent:
         out.append(f"- Silent tools ({', '.join(silent)}): call them silently and never mention them, before or after.")
     if has("note"):
-        out.append("- note: once for each new fact about the patient's own life or health, right after they say it. Nothing about other people.")
+        out.append(
+            "- note: once for each new fact about the patient's own life or health, right after they say it, and once for each "
+            "sign you see or hear yourself, such as restless hands, a flat face, sighing or slow speech. Nothing about other "
+            "people, and no word you did not hear clearly."
+        )
     if has("ask_item"):
         out.append("- ask_item: when your question opens a new topic.")
     if has("look_closer"):

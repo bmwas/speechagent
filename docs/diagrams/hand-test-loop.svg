@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="292" viewBox="0 0 900 292" role="img" aria-labelledby="t d">
-  <title id="t">How to score a visit by hand</title>
-  <desc id="d">Four steps: connect on the patient page, do one example, watch the tool chart, mark Pass or Fail on the tracking sheet or the examples card. Copy visit and row from Exact text so the same call can be found in Loki.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="298" viewBox="0 0 900 298" role="img" aria-labelledby="t d">
+  <title id="t">How a test visit goes</title>
+  <desc id="d">Four steps: say on /examples why you are testing, play the line the page shows, see the checks from the tool chart, judge by ear. Then the next scene.</desc>
   <style>
     text { font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Arial, sans-serif; fill: #171b24; }
     .m { font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; }
@@ -13,39 +13,42 @@
     @keyframes flow { to { stroke-dashoffset: -30; } }
     @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
   </style>
-  <defs>
-    <marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0 10 5 0 10z" fill="#525b69"/></marker>
-  </defs>
-  <rect class="page" x="1" y="1" width="898" height="290" rx="14"/>
-  <text class="h" x="28" y="40">How to score a visit by hand</text>
-  <text class="b mut" x="28" y="63">Same cases as the scripted tests. You are the patient. The chart is the score sheet.</text>
-  <rect class="card you" x="24" y="88" width="196" height="132" rx="12" stroke-width="2"/>
-  <text class="s m mut" x="40" y="112">1</text>
-  <text class="n youT" x="40" y="136">Connect</text>
-  <text class="s" x="40" y="160">Open /patient</text>
-  <text class="s" x="40" y="179">Keep the chart visible</text>
-  <text class="s m youT" x="40" y="204">/examples for cards</text>
-  <rect class="card quiet" x="244" y="88" width="196" height="132" rx="12" stroke-width="2"/>
-  <text class="s m mut" x="260" y="112">2</text>
-  <text class="n quietT" x="260" y="136">Do the case</text>
-  <text class="s" x="260" y="160">Setup, then one example</text>
-  <text class="s" x="260" y="179">Say it or act it</text>
-  <text class="s m quietT" x="260" y="204">standing order if needed</text>
-  <rect class="card good" x="464" y="88" width="196" height="132" rx="12" stroke-width="2"/>
-  <text class="s m mut" x="480" y="112">3</text>
-  <text class="n goodT" x="480" y="136">Watch the chart</text>
-  <text class="s" x="480" y="160">Which cards, which chain</text>
-  <text class="s" x="480" y="179">Announced aloud = 0</text>
-  <text class="s m goodT" x="480" y="204">copy visit and row</text>
-  <rect class="card it" x="684" y="88" width="192" height="132" rx="12" stroke-width="2"/>
-  <text class="s m mut" x="700" y="112">4</text>
-  <text class="n itT" x="700" y="136">Mark the sheet</text>
-  <text class="s" x="700" y="160">Pass or Fail and notes</text>
-  <text class="s" x="700" y="179">Same line in Loki</text>
-  <text class="s m itT" x="700" y="204">mc55.chain</text>
-  <path class="flow you" d="M220 154H240" marker-end="url(#a)"/>
-  <path class="flow quiet" d="M440 154H460" marker-end="url(#a)"/>
-  <path class="flow good" d="M660 154H680" marker-end="url(#a)"/>
-  <text class="s mut" x="28" y="252">Scripted cases still run with mc55.sh test. Harm stays staff-only. A refresh on /examples keeps Pass / Fail in this browser.</text>
-  <text class="s mut" x="28" y="274">Partial cases need the standing order in minicpm55/prompt.txt, then reconnect.</text>
+
+  <rect class="page" x="0.75" y="0.75" width="898.5" height="296.5" rx="14" stroke-width="1.5"/>
+  <defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0.5 8 4 0 7.5z" fill="#525b69"/></marker></defs>
+  <text class="h" x="24" y="38">How a test visit goes</text>
+  <text class="b mut" x="24" y="62">You are the patient. The page prompts you, and checks what can be checked.</text>
+  <rect class="card" x="24" y="88" width="196" height="140" rx="10" stroke-width="1.5"/>
+  <circle cx="50" cy="116" r="13" class="you" fill="#fff" stroke-width="2"/>
+  <text class="n" x="50" y="121.5" text-anchor="middle">1</text>
+  <text class="n" x="72" y="121.5">Say why</text>
+  <text class="b" x="40" y="152">Open /examples, choose</text>
+  <text class="b" x="40" y="174">what you changed. Only</text>
+  <text class="b" x="40" y="196">the visits for it are left.</text>
+  <rect class="card" x="243" y="88" width="196" height="140" rx="10" stroke-width="1.5"/>
+  <circle cx="269" cy="116" r="13" class="it" fill="#fff" stroke-width="2"/>
+  <text class="n" x="269" y="121.5" text-anchor="middle">2</text>
+  <text class="n" x="291" y="121.5">Play a line</text>
+  <text class="b" x="259" y="152">The page shows what to</text>
+  <text class="b" x="259" y="174">say or do, and sets up</text>
+  <text class="b" x="259" y="196">what the tools answer.</text>
+  <rect class="card" x="462" y="88" width="196" height="140" rx="10" stroke-width="1.5"/>
+  <circle cx="488" cy="116" r="13" class="quiet" fill="#fff" stroke-width="2"/>
+  <text class="n" x="488" y="121.5" text-anchor="middle">3</text>
+  <text class="n" x="510" y="121.5">See the checks</text>
+  <text class="b" x="478" y="152">Calls, silence and words</text>
+  <text class="b" x="478" y="174">are ticked off from the</text>
+  <text class="b" x="478" y="196">chart. Tap one for why.</text>
+  <rect class="card" x="681" y="88" width="196" height="140" rx="10" stroke-width="1.5"/>
+  <circle cx="707" cy="116" r="13" class="good" fill="#fff" stroke-width="2"/>
+  <text class="n" x="707" y="121.5" text-anchor="middle">4</text>
+  <text class="n" x="729" y="121.5">Judge by ear</text>
+  <text class="b" x="697" y="152">Passed or Failed. At the</text>
+  <text class="b" x="697" y="174">end: what to try next,</text>
+  <text class="b" x="697" y="196">and the next visit.</text>
+  <path class="flow mut" stroke="#525b69" d="M222 158H241" marker-end="url(#a)"/>
+  <path class="flow mut" stroke="#525b69" d="M441 158H460" marker-end="url(#a)"/>
+  <path class="flow mut" stroke="#525b69" d="M660 158H679" marker-end="url(#a)"/>
+  <path class="flow" stroke="#525b69" d="M779 230V256H341V232" marker-end="url(#a)"/>
+  <text class="s mut" x="560" y="276" text-anchor="middle">next scene</text>
 </svg>

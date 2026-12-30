@@ -1343,21 +1343,19 @@ def explain() -> str:
         "",
         "## How to run a hand visit",
         "",
-        "Open `https://<host>:6173/patient`, Connect, and keep the tool chart visible. Open `/examples` in another tab if you want the same "
-        "examples as cards, with Pass / Fail stored in the browser.",
+        "Open `https://<host>:6173/examples` and say why you are testing. The 49 cases are nine visits there, in an order that makes sense, and "
+        "every reason has its own short route. Press Play, pick a voice, then Enter. The page shows what to say or do, one line at a time.",
         "",
-        "1. Pick a case on this page or a card on `/examples`.",
-        "2. Do the setup (camera, props, standing order if the live page needs it).",
-        "3. Say or do one of the examples.",
-        "4. Watch the chart: which cards appear, whether the chain starts from what you said, Tools-tab counts, Announced aloud = 0.",
-        "5. Hear what it says, and what it must not say.",
-        "6. Mark Pass or Fail on the [tracking sheet](#tracking-sheet) or on the card. Copy `visit` and `row` from the card's Exact text so the "
-        "same call can be found in Loki `{event=\"mc55.chain\"}`.",
+        "In a visit the page does what the scripted tests do: it loads the standing orders when the visit opens, gives the tools their planned "
+        "answers, sends a colleague's finding at its moment, and checks the chart against the case. So nothing below needs an edit of "
+        "`minicpm55/prompt.txt` when you play it as a visit, `whisper`, `private` and `new_orders` included. You judge what you hear.",
         "",
-        "Harm stays staff-only on the page. Scripted cases (`whisper`, `new_orders`, `private`, and others marked scripted) still get chart and "
-        "Loki notes for `scripts/mc55.sh test`, plus a page substitute when one exists.",
+        "To try a single line in free talk instead, use the tab with all lines. There the setup of each case on this page is up to you.",
         "",
-        "![How to score a visit by hand](diagrams/hand-test-loop.svg)",
+        "Results stay in the browser; Copy results gives a table. Loki has one line per scene: `{event=\"mc55.scene_done\"}`. "
+        "Harm is a visit of its own, for staff only.",
+        "",
+        "![How a test visit goes](diagrams/hand-test-loop.svg)",
         "",
         "![One chart card as the score sheet](diagrams/chart-score.svg)",
         "",

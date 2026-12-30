@@ -123,7 +123,7 @@ llama.cpp-omni serving `openbmb/MiniCPM-o-5_5-gguf` on one Ada. True full duplex
 | Knob | Value | Why |
 |---|---|---|
 | `MC55_QUANT` | `Q4_K_M` | Fits the 48 GB Ada. `Q8_0` needs `MC55_CTX=32768` and a new `setup`. |
-| `MC55_CTX` | `131072` | Visit memory in tokens (~15 min with camera). Lower if load OOMs. |
+| `MC55_CTX` | `131072` | Visit memory in tokens: about an hour with camera (36 a second in the visit of 30 December). Lower if load OOMs. |
 | `MC55_MODE` | `tools` | Thinking + tools beside speech. `plain` is speech only. |
 | `MC55_VOICE` | `prentiss` | First start only. After that the page or `scripts/mc55.sh voice` decides. |
 | `MC55_VIDEO_STACK` | `4` | Frames packed into the one picture the engine takes each second. |
