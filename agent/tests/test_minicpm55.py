@@ -44,7 +44,7 @@ class Base(unittest.IsolatedAsyncioTestCase):
         self.runner, port = await serve(self.fake)
         self.env = patch.dict(
             os.environ,
-            {"MC55_ENGINE_WS": f"ws://127.0.0.1:{port}/backend", "MC55_CAMERA_WAIT_S": "0", "MC55_CAPTIONS": "0"},
+            {"MC55_ENGINE_WS": f"ws://127.0.0.1:{port}/backend", "MC55_CAMERA_WAIT_S": "0", "MC55_CAPTIONS": "0", "MC55_PATIENCE": "0"},
         )
         self.env.start()
         # Ten times faster than life.
@@ -204,6 +204,7 @@ class FloorTests(Base):
     async def test_model_that_never_yields_is_heard_again(self) -> None:
         self.fake.turn_units = 60
         self.fake.stubborn = 999
+        self.fake.obeys = False
         await self.begin()
         self.eng.yield_max_s = 0.5
         await self.mic(2, True)
@@ -228,8 +229,8 @@ class FloorTests(Base):
             await self.mic(1, False)
         self.assertTrue(await self.eng.pull_audio())
 
-    async def test_force_listen_only_in_plain_mode(self) -> None:
-        for mode, want in (("plain", True), ("tools", False)):
+    async def test_an_interruption_makes_it_listen(self) -> None:
+        for mode in ("plain", "tools"):
             self.fake.units.clear()
             self.fake.turn_units = 30
             self.fake.stubborn = 3
@@ -240,8 +241,71 @@ class FloorTests(Base):
                 await self.mic(0.5, False)
             await self.eng.interrupt()
             await self.mic(3, True)
-            self.assertEqual(any(u["force_listen"] for u in self.fake.units), want, mode)
+            self.assertTrue(any(u["force_listen"] for u in self.fake.units), mode)
             await self.eng.close()
+
+    async def test_a_barge_in_closes_the_turn_at_the_next_second(self) -> None:
+        self.fake.turn_units, self.fake.stubborn = 60, 999  # left alone it would never stop
+        await self.begin()
+        await self.mic(2, True)
+        while not self.eng._turn_first_audio:
+            await self.mic(0.5, False)
+        await self.mic(1, True)
+        await self.eng.interrupt()
+        await self.mic(3, True)
+        await self.until(lambda: self.eng.stats["yield_ms"])
+        self.assertEqual(self.eng.stats["yield_timeouts"], 0)
+
+    async def story(self, patience: float, obeys: bool = True) -> list[str]:
+        """The pauses of the visit of 30 December, 17:14, ten times faster. The stand-in answers into every one of them."""
+        self.fake.obeys = obeys
+        await self.begin()
+        self.eng.patience = patience
+        order = []
+        for talk, pause in ((7.7, 1.0), (3.8, 0.9), (1.2, 0.9), (4.8, 0.7), (4.2, 0.7), (2.1, 6.0)):
+            await self.mic(talk, True)
+            await self.mic(pause, False)
+            order.append(self.eng.stats["turns"] + int(self.eng.generating))
+        return order
+
+    async def test_it_lets_a_story_be_told_to_the_end(self) -> None:
+        def slow(e: MiniCPM55Engine) -> float:  # the rule itself, on the test's clock
+            return min(2.5, max(0.0, 0.25 * (e._talked_s - 2.0)))
+
+        with patch.object(MiniCPM55Engine, "pause_s", lambda e: slow(e) / 10):
+            order = await self.story(1)
+        self.assertEqual(order[:-1], [0] * 5, "it broke into a pause")
+        self.assertGreater(order[-1], 0, "it never answered")
+        self.assertNotIn("hold_ignored", self.names())
+
+    async def test_an_old_engine_is_noticed(self) -> None:
+        with patch.object(MiniCPM55Engine, "pause_s", lambda e: 5.0):
+            await self.story(1, obeys=False)
+        self.assertIn("hold_ignored", self.names())
+
+    def test_the_pause_grows_with_the_story(self) -> None:
+        eng = MiniCPM55Engine("x", "prentiss", mode="tools", video=False)
+        eng.patience = 1.0
+        for talked, want in ((1.0, 0.0), (3.0, 0.25), (8.0, 1.5), (40.0, 2.5)):
+            eng._talked_s = talked
+            self.assertAlmostEqual(eng.pause_s(), want)
+        now = time.monotonic()
+        eng._t_last_voice = now - 2.0
+        self.assertTrue(eng._hold(now))
+        eng._turn_open, eng._turn_after_s, eng._talked_s = True, 12.0, 0.9  # it breaks in and is cut off
+        asyncio.run(eng.interrupt())
+        self.assertAlmostEqual(eng._talked_s, 12.9)
+        eng._reset_turn()
+        eng._talked_s = 3.0
+        self.assertFalse(eng._hold(now))  # a short turn: its own timing
+        eng.min_pause_s = 2.5  # a conductor asks for time after a hard question
+        self.assertTrue(eng._hold(now))
+        eng.min_pause_s = 0.0
+        eng._talked_s = 0.0  # nobody has spoken yet: it may greet
+        eng._t_last_voice = now
+        self.assertFalse(eng._hold(now))
+        eng._talked_s, eng.patience = 40.0, 0.0
+        self.assertFalse(eng._hold(now))
 
 
 class ToolTests(Base):
@@ -452,6 +516,26 @@ class HoldTests(unittest.TestCase):
         self.assertAlmostEqual(self.silenced_after("####################", 5), 0.8, delta=0.11)
         self.assertIsNone(self.silenced_after("##########....................", 5))  # they were just finishing
         self.assertIsNone(self.silenced_after("#####......#######..........", 9))  # "mm-hm"
+
+    def test_a_bump_on_the_microphone_does_not_hide_the_voice(self) -> None:
+        """30 December, 17:14:58: it began in a pause, he talked on for 2.1 s, and it was never silenced."""
+        import barge_in
+
+        with patch.multiple(barge_in, HOLD_NEEDS_VOICE=True, INTERRUPT_MIN_S=0.7):
+            vad = barge_in.LiveKitSileroVad()
+            vad.last_rms = 1500
+            vad._emit_start(100.0)
+            cut = None
+            for i in range(700):  # 10 ms each
+                t = i / 100
+                talking = t < 4.0 or 4.7 <= t < 6.8
+                rms = 10190.0 if 3.0 <= t < 3.05 else (1500.0 if i % 20 < 11 else 250.0) if talking else 40.0  # syllables
+                vad.bot_playing = t >= 4.5
+                if vad._talked_over(rms, 0.01, 100 + t):
+                    cut = t - 4.7
+                    break
+        self.assertIsNotNone(cut)
+        self.assertAlmostEqual(cut, 0.8, delta=0.2)
 
     def test_other_backends_keep_their_behaviour(self) -> None:
         self.assertAlmostEqual(self.interrupts_after("#######", needs_voice=False), 0.9, delta=0.11)

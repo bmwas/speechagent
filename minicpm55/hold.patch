@@ -1,0 +1,50 @@
+diff --git a/tools/omni/omni.cpp b/tools/omni/omni.cpp
+index 5abce0f..a44f432 100644
+--- a/tools/omni/omni.cpp
++++ b/tools/omni/omni.cpp
+@@ -13322,6 +13322,9 @@ static bool duplex_decode_spoken_fc_o5(omni_context * ctx_omni, common_params *
+     bool turn_eos    = false;
+     bool pad         = false;
+     bool terminated  = false;
++    // speechagent: input.append.force_listen for FC sessions. The caller holds the floor for this unit:
++    // listen, or, in the middle of a turn, close the turn without another word.
++    const bool hold_floor = ctx_omni->force_listen_next.exchange(false);
+ 
+     // start this unit's generated span; clear half-done state from a failed prior unit
+     o5_window_reset_gen(ctx_omni);
+@@ -13331,7 +13334,22 @@ static bool duplex_decode_spoken_fc_o5(omni_context * ctx_omni, common_params *
+         if (!ctx_omni->fc_protocol_error.empty()) return false;
+ 
+         llama_token id = -1;
+-        if (!fc_next_token(ctx_omni, params, id, "ai_spoken_slot")) {
++        if (hold_floor) {
++            if (!fc_sync_history(ctx_omni)) {
++                return false;
++            }
++            const omni::fc::StepOptions options = ctx_omni->fc_fsm->options();
++            for (omni::fc::Sym s : {omni::fc::Sym::Listen, omni::fc::Sym::SpokenTurnEos, omni::fc::Sym::Speak}) {
++                if (options.model_has(s)) {
++                    id = omni::fc::token_id(ctx_omni->fc_token_ids, s);
++                    break;
++                }
++            }
++            if (id >= 0) {
++                ctx_omni->duplex_generated_tokens.push_back(id);
++            }
++        }
++        if (id < 0 && !fc_next_token(ctx_omni, params, id, "ai_spoken_slot")) {
+             return false;
+         }
+         sampled.push_back(id);
+diff --git a/tools/server/ws_handler.cpp b/tools/server/ws_handler.cpp
+index 9db6ccc..88bbc36 100644
+--- a/tools/server/ws_handler.cpp
++++ b/tools/server/ws_handler.cpp
+@@ -2354,6 +2354,7 @@ void handle_ws_backend(httplib::ws::WebSocket & ws,
+                 ? ("unit_" + std::to_string(response_seq)) : parsed_input.input_id;
+ 
+             omni_fc_set_input_id(octx, input_id);
++            octx->force_listen_next.store(parsed_input.force_listen);  // speechagent: read by the spoken slot of this unit
+ 
+             const auto t_prefill_start = std::chrono::steady_clock::now();
+             const double queue_wait_ms = elapsed_ms(t_request_start, t_prefill_start);

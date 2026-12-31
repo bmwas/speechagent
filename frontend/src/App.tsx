@@ -193,7 +193,6 @@ export default function App() {
   const connectingRef = useRef(false);
   const connectGenRef = useRef(0);
   const voiceLoadGenRef = useRef(0);
-  const lastReadyLogRef = useRef("");
   const insecure = typeof window !== "undefined" && !navigator.mediaDevices?.getUserMedia;
   const httpPage = typeof window !== "undefined" && window.location.protocol === "http:";
   const host = typeof window !== "undefined" ? window.location.host : "host";
@@ -271,13 +270,6 @@ export default function App() {
         setReady(j);
         if (j.model) setModel(j.model);
         if (j.family === "qwen" || j.family === "minicpm") setFamily(j.family);
-        // #region agent log
-        const readyKey = `${j.admit}|${j.phase}|${j.voice}|${j.model_backend}`;
-        if (readyKey !== lastReadyLogRef.current) {
-          lastReadyLogRef.current = readyKey;
-          fetch("http://127.0.0.1:7859/ingest/c2ccdf04-f488-4a28-ad63-9abfd2818982",{method:"POST",headers:{"Content-Type":"application/json","X-Debug-Session-Id":"728e1c"},body:JSON.stringify({sessionId:"728e1c",hypothesisId:"C",location:"App.tsx:ready",message:"ready snapshot",data:{admit:j.admit,phase:j.phase,voice:j.voice,backend:j.model_backend,message:j.message},timestamp:Date.now()})}).catch(()=>{});
-        }
-        // #endregion
       } catch {
         /* keep last snapshot */
       }
@@ -343,9 +335,6 @@ export default function App() {
       return;
     }
     setVoiceStatus(`Loading ${name}. One voice is loaded at a time. Enter unlocks when the engine is ready.`);
-    // #region agent log
-    fetch("http://127.0.0.1:7859/ingest/c2ccdf04-f488-4a28-ad63-9abfd2818982",{method:"POST",headers:{"Content-Type":"application/json","X-Debug-Session-Id":"728e1c"},body:JSON.stringify({sessionId:"728e1c",hypothesisId:"A",location:"App.tsx:loadVoice",message:"voice selected, starting load",data:{voice:id,loaded:ready?.voice,admit:ready?.admit,backend:ready?.model_backend},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
     try {
       const r = await fetch(`/api/voices/load?voice=${encodeURIComponent(id)}`, {
         method: "POST",
@@ -353,9 +342,6 @@ export default function App() {
       });
       const body = (await r.json()) as { ok?: boolean; loading?: boolean; message?: string; error?: string; voice?: string };
       if (gen !== voiceLoadGenRef.current) return;
-      // #region agent log
-      fetch("http://127.0.0.1:7859/ingest/c2ccdf04-f488-4a28-ad63-9abfd2818982",{method:"POST",headers:{"Content-Type":"application/json","X-Debug-Session-Id":"728e1c"},body:JSON.stringify({sessionId:"728e1c",hypothesisId:"A",location:"App.tsx:loadVoice",message:"voice load response",data:{http:r.status,ok:body.ok,loading:body.loading,voice:body.voice,error:body.error,message:body.message},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       if (!r.ok || body.ok === false) {
         setVoiceStatus(null);
         setError(body.error || `voice load HTTP ${r.status}`);
@@ -473,9 +459,6 @@ export default function App() {
         const loadingHold =
           Boolean(body.loading) ||
           (r.status === 503 && body.phase === "waiting_model" && /Loading the voice/.test(body.error || ""));
-        // #region agent log
-        fetch("http://127.0.0.1:7859/ingest/c2ccdf04-f488-4a28-ad63-9abfd2818982",{method:"POST",headers:{"Content-Type":"application/json","X-Debug-Session-Id":"728e1c"},body:JSON.stringify({sessionId:"728e1c",hypothesisId:"B",location:"App.tsx:connect",message:"token response",data:{http:r.status,loading:body.loading,phase:body.phase,loadingHold,error:body.error,hasToken:Boolean(body.token)},timestamp:Date.now()})}).catch(()=>{});
-        // #endregion
         if (loadingHold) {
           for (const t of localTracks) {
             try {

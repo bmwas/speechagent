@@ -5,11 +5,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         gcc-14 g++-14 cmake ninja-build git ca-certificates libssl-dev python3 \
     && rm -rf /var/lib/apt/lists/*
 ENV CC=gcc-14 CXX=g++-14 CUDAHOSTCXX=g++-14
-COPY source.pin /tmp/source.pin
+COPY source.pin hold.patch /tmp/
 RUN . /tmp/source.pin && git init -q /src && cd /src \
     && git remote add origin "$LCO_REPO" \
     && git fetch -q --depth 1 origin "$LCO_SHA" && git checkout -q FETCH_HEAD \
-    && test "$(git rev-parse HEAD)" = "$LCO_SHA"
+    && test "$(git rev-parse HEAD)" = "$LCO_SHA" \
+    && git apply --whitespace=nowarn /tmp/hold.patch
 # 89 = RTX 6000 Ada (Lovelace).
 ARG CUDA_ARCH=89
 ARG BUILD_JOBS=

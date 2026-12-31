@@ -129,6 +129,19 @@ class RunTests(Base):
         run.start("last_word")  # a new scene does not inherit them
         self.assertEqual([c for c in run.state()["checks"] if c["state"] == "bad"], [])
 
+    async def test_breaking_into_a_story_is_named(self) -> None:
+        run = await self.play("story", lambda now: {4: {"say": "I see. ", "end": True}}.get(now["unit"]))
+        run.start("scribe")
+        chart = self.eng.chart
+        t = run.t0
+        for n, (who, a, b) in enumerate((("you", 1, 9), ("it", 9.5, 11), ("you", 12, 15), ("it", 17, 19), ("you", 21, 22)), 900):
+            chart.spans[n] = {"n": n, "who": who, "t": t + a, "t1": t + b, "text": "x"}
+        self.assertTrue(self.by(run.state(), "broke into your story"))
+        run.t_told = t + 11.5  # had the tester been done by then, it was simply the answer
+        self.assertFalse(self.by(run.state(), "broke into your story"))
+        await run.step(1)  # one past the only line
+        self.assertLess(run.t_told, float("inf"))
+
     async def test_silence_is_checked(self) -> None:
         run = await self.play("wordless", lambda now: {"say": "Are you there? ", "end": True} if now["unit"] == 6 else {})
         run.start("ring")

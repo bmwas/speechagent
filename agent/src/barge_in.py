@@ -28,6 +28,7 @@ INTERRUPT_MIN_S = float(os.environ.get("VAD_INTERRUPT_MIN_S", "0.50"))
 # speech VAD_STOP_SECS late, so by the clock alone a short "mm-hm" becomes an interruption.
 # Set for MiniCPM-o 5.5, which hears the patient itself while it speaks. Off for the other backends.
 HOLD_NEEDS_VOICE = (os.environ.get("VAD_HOLD_NEEDS_VOICE") or "0").strip().lower() in ("1", "true", "yes", "on")
+HOLD_JOIN_S = 0.25  # soft syllables and the gaps between words belong to the voice around them
 HOLD_GAP_S = 0.5  # a longer pause than this starts the count again
 HOLD_ONSET_S = 0.2  # what Silero takes to notice a voice; a second "mm-hm" gets the same allowance
 
@@ -245,12 +246,17 @@ class LiveKitSileroVad:
             return None
         return self._emit_start(now)
 
+    def _loudest(self, rms: float, seconds: float) -> None:
+        """How loud they are, forgotten by half in two seconds: one bump on the microphone must not hide a voice."""
+        self._voice_peak = max(self._voice_peak * 0.5 ** (seconds / 2.0), rms)
+
     def _count_voice(self, rms: float, seconds: float, now: float) -> None:
         if now - self._t_voice > HOLD_GAP_S:
             self._voiced_s = -HOLD_ONSET_S
-        self._voice_peak = max(self._voice_peak, rms)
+        self._loudest(rms, seconds)
         if rms >= max(MIC_GATE_MIN, 0.2 * self._voice_peak):  # against their own voice: soft speakers count too
-            self._voiced_s += seconds
+            gap = now - self._t_voice
+            self._voiced_s += max(seconds, gap) if gap <= HOLD_JOIN_S else seconds
             self._t_voice = now
 
     def _talked_over(self, rms: float, seconds: float, now: float) -> bool:
@@ -263,7 +269,7 @@ class LiveKitSileroVad:
         if self._pending_start or self._bot_cut_in:
             self._count_voice(rms, seconds, now)
         elif self.speaking:
-            self._voice_peak = max(self._voice_peak, rms)
+            self._loudest(rms, seconds)
         if not (self._bot_cut_in and self._voiced_s >= INTERRUPT_MIN_S):
             return False
         self._bot_cut_in = False

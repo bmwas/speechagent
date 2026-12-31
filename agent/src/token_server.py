@@ -424,7 +424,6 @@ async def api_voices_load(request: Request):
     running = next((b for b in _bots.values() if getattr(b, "_running", False)), None)
     if running is not None:
         active = str(getattr(running, "voice_id", "") or "")
-        _dbg("E", "token_server.py:api_voices_load", "load while bot running", {"wanted": voice_id, "active": active})
         if active and active != voice_id:
             return JSONResponse(
                 {
@@ -440,7 +439,6 @@ async def api_voices_load(request: Request):
             )
         return {"ok": True, "loading": False, "voice": active or voice_id}
     held = await _voice55_hold(voice_id)
-    _dbg("A", "token_server.py:api_voices_load", "voice load requested", {"wanted": voice_id, "held": held})
     if held is None:
         return {"ok": True, "loading": False, "voice": voice_id}
     if held.startswith("Could not switch voice"):
@@ -453,39 +451,10 @@ def _voice55_loading_message(voice_id: str) -> str:
     return f"Loading the voice '{voice_id}'. Enter unlocks when the engine is ready."
 
 
-def _dbg(hypothesis_id: str, location: str, message: str, data: dict[str, Any]) -> None:
-    # #region agent log
-    try:
-        payload = {
-            "sessionId": "728e1c",
-            "hypothesisId": hypothesis_id,
-            "location": location,
-            "message": message,
-            "data": data,
-            "timestamp": int(time.time() * 1000),
-        }
-        with open("/home/benson/Downloads/speechagent/.cursor/debug-728e1c.log", "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(payload, default=str) + "\n")
-    except Exception:
-        pass
-    # #endregion
-
-
 async def _voice55_hold(voice_id: str) -> str | None:
     """5.5 loads one voice at start. Ask the engine for this one; None means it is already loaded."""
     global _ready_cache
     health = await engine_health()
-    _dbg(
-        "C",
-        "token_server.py:_voice55_hold",
-        "voice hold check",
-        {
-            "wanted": voice_id,
-            "ready": bool(health.get("ready")),
-            "loaded": health.get("voice"),
-            "phase": health.get("phase"),
-        },
-    )
     if health.get("ready") and health.get("voice") == voice_id:
         return None
     try:

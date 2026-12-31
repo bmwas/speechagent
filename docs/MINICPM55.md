@@ -265,6 +265,7 @@ A FAIL is a finding about the model unless the row says "could not run".
 | File | What it does |
 | --- | --- |
 | `minicpm55/Dockerfile`, `source.pin`, `engine.lock` | builds llama.cpp-omni for CUDA at a fixed commit |
+| `minicpm55/hold.patch` | our one change to it: in tools mode it can be told to listen for a second (`force_listen`) |
 | `minicpm55/supervisor.py` | runs the engine; owns voice and mode, which it can only take at start; restarts it if it dies |
 | `minicpm55/prepare.py`, `les_unpack.py` | download; if the file is packed for streaming from disk, rewrites it once for NVIDIA and verifies it byte for byte |
 | `minicpm55/Dockerfile.voices`, `voices.lock`, `build_voices.py`, `voices.sha256` | turns the SophonV2 recordings into 5.5 voice files |
@@ -291,6 +292,8 @@ A FAIL is a finding about the model unless the row says "could not run".
 
 Change `minicpm55.env`, then `scripts/start_speechagent.sh rebuild` (for `MC55_QUANT`, `MC55_CTX` and `MC55_PICTURE_PREP`: `scripts/start_speechagent.sh up`).
 
+- `MC55_PATIENCE`: how long a patient who tells a long story may pause. Short exchanges are not touched: 5.5 times those well by
+  itself. After 8 s of talk it waits 1.5 s, after 12 s or more 2.5 s, and meanwhile it goes on taking notes. `1.5` waits half as long again.
 - `MC55_BARGE_AFTER_S`: how much of the patient's voice silences it. `MC55_BARGE=model`: the model alone decides.
 - `MC55_VIDEO_STACK=1|4|9` and `MC55_VIDEO_DETAIL=low|high`: use what `vision` shows is worth its cost.
 - `scripts/mc55.sh mode plain`: no thinking or tools. In this mode only, `MC55_LS_MODE=binary` with
@@ -310,6 +313,7 @@ In [`minicpm55.env`](../minicpm55.env), on top of `.env`. A variable set in your
 | `MC55_VIDEO` | `1` | `0`: sound only | `rebuild` |
 | `MC55_VIDEO_STACK`, `MC55_VIDEO_DETAIL` | `4`, `low` | pictures a second (1, 4, 9) and how fine | `rebuild` |
 | `MC55_BARGE`, `MC55_BARGE_AFTER_S` | `client`, `0.7` | who stops the voice, and after how much of yours | `rebuild` |
+| `MC55_PATIENCE` | `1` | how long it waits out pauses in a long story; `0` = the model alone decides | `rebuild` |
 | `MC55_FORCE_LISTEN` | `0` | plain mode: order it to listen after an interruption | `rebuild` |
 | `MC55_STYLE` | `quiet` | wording for the silent lane: `quiet`, `quick`, `card` | `rebuild` |
 | `MC55_TOOLSET` | `lean` | `lean`, `msestream` (its own list) or `trial` | `rebuild` |
@@ -355,6 +359,7 @@ that gateway. It is worth writing only if the tests above go well.
 | Speaking an exact sentence | No equivalent. msestream's gateway offers it, but visits do not use it today. |
 | Checking a question before it is voiced (already asked, already answered) | Not possible as it is: words and sound come out together. The bridge would have to hold each second back. |
 | Interruption events | The bridge needs its own voice detector, like this repo's agent. |
+| Waiting out long answers, and more time after a hard question | Take over `pause_s()` from `agent/src/minicpm55.py`: it grows with the length of the answer. msestream's own number for a question (1 to 3 s) goes into `min_pause_s`. Needs the engine built with `minicpm55/hold.patch`. |
 | Camera glances through SophonV2's thinker on `:8041` | Point `SOPHONV2_GLANCE_URL` and `SOPHONV2_GLANCE_MODEL` at another vision model. |
 | A voice chosen per visit | One voice is loaded at a time; a change takes a minute or two. |
 

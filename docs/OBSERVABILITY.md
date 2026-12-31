@@ -80,7 +80,7 @@ Promtail parses the prefix, labels `agent` + `event` + `lane`, and stores `sessi
 | `qwen.frames_consumed` | Server sampled this query's frames |
 | `qwen.request` / `qwen.first_audio` / `qwen.sse` / `qwen.done` | `video.query` then streamed speech |
 | `mc55.session_open` / `mc55.session_closed` / `mc55.session_end` | MiniCPM-o 5.5 llama.cpp-omni session |
-| `mc55.unit` | 1 Hz audio+picture unit into the engine (rms, frames, lag) |
+| `mc55.unit` | 1 Hz audio+picture unit into the engine (rms, frames, lag; `force_listen`=1 while the patient has the floor in a long story) |
 | `mc55.first_audio` | Time-to-first-PCM of a turn (`latency_ms` from last user voice) |
 | `mc55.turn` | Turn closed (ttfa/ttft/gap/rtf/audio_ms, text clip) |
 | `mc55.barge` / `mc55.yielded` / `mc55.yield_timeout` / `mc55.talk_over` / `mc55.cut_in` | Interrupt / yield timing |
@@ -92,6 +92,7 @@ Promtail parses the prefix, labels `agent` + `event` + `lane`, and stores `sessi
 | `mc55.case_start` / `mc55.case_pass` / `mc55.case_fail` / `mc55.test_done` | One of the 49 cases started, passed, or failed, then the set total |
 | `mc55.scene` / `mc55.scene_cue` / `mc55.scene_done` | Test visit from `/examples`: a scene began / a finding or instruction went in / the tester's verdict beside the chart's |
 | `mc55.rehearse_start` / `mc55.rehearse_done` | Stand-in run of the cases (no GPU) |
+| `mc55.hold_ignored` | 5.5 spoke in a second in which it was told to listen: the engine was built without `minicpm55/hold.patch` |
 | `vad.bot_cut_in` | 5.5 began in a pause, the patient went on, and we silenced it |
 | `mc55.reconnect` / `mc55.open_retry` / `mc55.warning` | Engine drop, camera late, or engine warning |
 | `mc55.engine.loading` / `mc55.engine.ready` / `mc55.engine.down` / `mc55.engine.failed` | Supervisor load/VRAM/fail (`agent=mc55-engine`). Verbose llama.cpp-omni output stays in `models/minicpm55/logs/engine.log`, not Loki |

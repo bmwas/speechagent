@@ -40,6 +40,7 @@ class FakeEngine:
         self.call_on_speech: list[dict] = []  # popped one per answered utterance
         self.script = None  # one call a unit: what it heard in, what it says, thinks and calls out
         self.bad_call = False
+        self.obeys = True  # False: an engine built before hold.patch
         self.stubborn = 0  # units it keeps talking after being interrupted
         self.kill_at = -1  # drop the socket at this unit
         self.close_at: tuple[int, str] | None = None
@@ -165,7 +166,11 @@ class FakeEngine:
 
                 todo: list[dict] = []
                 text = None
-                if self.script:
+                held = fc and self.obeys and bool(body.get("force_listen"))
+                if held and not self.script:
+                    heard = heard or loud or stubborn > 0
+                    left = -1 if left else 0  # it listens, and a turn that was open is closed without a word
+                elif self.script:
                     act = self.script({"unit": unit, "loud": loud, "messages": messages[:], "writing": len(track)}) or {}
                     messages.clear()
                     pending.clear()

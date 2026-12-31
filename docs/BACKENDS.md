@@ -131,6 +131,7 @@ llama.cpp-omni serving `openbmb/MiniCPM-o-5_5-gguf` on one Ada. True full duplex
 | `MC55_PICTURE_PREP` | `cpu` | Proven resize path. `gpu` is newer. |
 | `MC55_BARGE` | `client` | `model` lets the model alone decide when to stop. |
 | `MC55_BARGE_AFTER_S` | `0.7` | Seconds of the patient's voice that silence it. |
+| `MC55_PATIENCE` | `1` | Long stories only: waits out pauses of up to 2.5 s. `0`: the model alone decides. |
 | `MC55_TOOLSET` | `lean` | Nine of msestream's interviewer tools with short calls, and `look_closer`. `msestream` is its own list; `trial` the three small ones. |
 | `MC55_STYLE` | `quiet` | Thinks and calls tools without a word about it, also while the patient talks. `quick` and `card` are the alternatives; `scripts/mc55.sh test styles` compares them. |
 | `MC55_THINK` | `on` | May think, in silence. `off`: calls only. |
@@ -239,7 +240,7 @@ Ada checklist (GPU box only — this laptop cannot load the 21 GB worker):
 - Same LiveKit mic/camera path. The agent sends **one unit a second** (16 kHz audio plus one picture) whether or not anyone is speaking. Speech comes down at the same time. There is **no turn commit**.
 - Camera frames are kept as they arrive. Each second the client packs `MC55_VIDEO_STACK` frames (1, 4, or 9) into the one picture the engine accepts.
 - `tools` mode: thinking and tool calls run beside speech. `plain` mode: speech only. Mode and voice are chosen at engine start.
-- Barge-in: with the default `MC55_BARGE=client`, 0.7 s of your voice over the bot (`MC55_BARGE_AFTER_S`) flushes LiveKit playout. "Mm-hm" is shorter and does not. `MC55_BARGE=model` leaves stopping to the model.
+- Barge-in: with the default `MC55_BARGE=client`, 0.7 s of your voice over the bot (`MC55_BARGE_AFTER_S`) flushes LiveKit playout. "Mm-hm" is shorter and does not. The engine then closes the turn within a second. `MC55_BARGE=model` leaves stopping to the model.
 - Grafana: `mc55.engine.ready` → `mc55.session_open` → `mc55.unit` 1 Hz → `mc55.first_audio` → `playout.first_frame`. Verbose llama.cpp output is `models/minicpm55/logs/engine.log`, not Loki.
 
 **All backends:**

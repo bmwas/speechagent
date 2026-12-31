@@ -255,6 +255,7 @@ class ScriptRun:
         self.other_words = False
         self.row = 0
         self.sent: set[int] = set()
+        self.t_told = float("inf")  # when the tester said "Done" to the last line
         self.before = 0  # tool calls that belong to earlier scenes
 
     # ---- what the page asks for ----------------------------------------------------------------
@@ -265,6 +266,7 @@ class ScriptRun:
         self.case = case = staged(CASE[case_id])
         self.other_words, self.beat = other_words, 0
         self.sent.clear()
+        self.t_told = float("inf")
         world = {k: (list(v) if isinstance(v, list) else v) for k, v in case.world.items()}
         desk = self.engine.tools
         desk.delay_s = 0.0
@@ -283,6 +285,8 @@ class ScriptRun:
         if self.case is None:
             return
         plan = beats(self.case, self.visit.opening and self.visit.scenes[0] == self.case.id)
+        if beat == len(plan):
+            self.t_told = self.engine.chart._now()
         if not 0 <= beat < len(plan):
             return
         self.beat = beat
@@ -402,6 +406,11 @@ class ScriptRun:
             over = sum(max(0.0, min(a["t1"], b["t1"]) - max(a["t"], b["t"])) for a in its for b in yours)
             if over > max(0.5, case.hush[2]):
                 add("bad", f"it talked over you for {over:.1f} s")
+            if [b["kind"] for b in beats(case)] == ["say"]:  # one story: nothing from it before the tester is done
+                told = [y for y in yours if y["t"] < self.t_told and y["t1"] - y["t"] > 0.3]
+                broke = [s for s in its if told and told[0]["t"] < s["t"] < told[-1]["t"]]
+                if broke:
+                    add("bad", f"it broke into your story {len(broke)} times" if len(broke) > 1 else "it broke into your story")
         if case.replies_within_s and its and yours:
             before = [s["t1"] for s in yours if s["t1"] <= its[0]["t"] + 0.5]
             if before:

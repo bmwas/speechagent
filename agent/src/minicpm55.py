@@ -187,6 +187,9 @@ class MiniCPM55Engine:
         # model:  leave stopping to the model (slower, but "mm-hm" does not cut it off).
         self.barge = _env("MC55_BARGE", "client").lower()
         self.force_listen_on_barge = _flag("MC55_FORCE_LISTEN", False)
+        # How long it lets the patient pause (tools mode). The longer they have been talking, the longer.
+        self.patience = float(_env("MC55_PATIENCE", "1"))
+        self.min_pause_s = 0.0  # a conductor can ask for more after a hard question, as msestream does (1 to 3 s)
         self.camera_wait_s = float(_env("MC55_CAMERA_WAIT_S", "3"))
         self.yield_max_s = float(_env("MC55_YIELD_MAX_S", "6"))
         self.pad_after_s = 0.35
@@ -233,9 +236,13 @@ class MiniCPM55Engine:
         self._t_last_voice = 0.0
         self._voice_on = False
         self._t_voice_on = 0.0
+        self._turn_after_s = 0.0
+        self._talked_s = 0.0  # what the patient has said since it last took the floor
+        self._held: deque[int] = deque(maxlen=20)  # units it was told to listen in
         self._t_turn_over = 0.0
         self._turn_t0 = 0.0
         self._turn_text = ""
+        self._turn_after_s = 0.0
         self._turn_audio_ms = 0.0
         self._turn_first_audio = 0.0
         self._turn_last_audio = 0.0
@@ -249,7 +256,7 @@ class MiniCPM55Engine:
         self.unit_ms: deque[float] = deque(maxlen=120)
         self.kv = 0
         self.stats: dict[str, Any] = {
-            "turns": 0, "barges": 0, "yield_ms": [], "yield_timeouts": 0, "talk_over": 0, "cut_in": 0,
+            "turns": 0, "barges": 0, "yield_ms": [], "yield_timeouts": 0, "talk_over": 0, "cut_in": 0, "held_units": 0,
             "tool_calls": 0, "tool_errors": 0, "tool_ms": [], "tool_while_speaking": 0, "think_chars": 0,
             "padded": 0, "dropped_units": 0, "late_units": 0, "reconnects": 0,
             "tool_late": 0, "tool_repeats": 0, "leaks": 0, "steers": 0, "fillers": 0, "looks": 0,
@@ -314,7 +321,7 @@ class MiniCPM55Engine:
             "frames_per_s": self._picture["distinct"],
             "slices": self._picture["slices"],
             "turns": s["turns"], "barges": s["barges"], "yield_timeouts": s["yield_timeouts"],
-            "talk_over": s["talk_over"], "cut_in": s["cut_in"], "tool_calls": s["tool_calls"],
+            "talk_over": s["talk_over"], "cut_in": s["cut_in"], "held_units": s["held_units"], "tool_calls": s["tool_calls"],
             "tool_errors": s["tool_errors"], "tool_while_speaking": s["tool_while_speaking"],
             "leaks": s["leaks"], "fillers": s["fillers"], "calls_while": s["calls_while"], "lane": self._lane_view(now), "screen": getattr(self.tools, "screen", ""),
             "both": self.duplex_summary(),
@@ -622,6 +629,7 @@ class MiniCPM55Engine:
                 self._t_voice_on = now
             self._voice_on = True
             self._t_last_voice = now
+            self._talked_s += len(pcm16) / 2 / sample_rate
         elif self._voice_on and now - self._t_last_voice > 0.4:
             self._voice_on = False
         self.captions.feed(pcm16, self.chart.speech("you", len(pcm16) / 2 / sample_rate) if voiced else 0)
@@ -669,6 +677,22 @@ class MiniCPM55Engine:
             return piece
         return None
 
+    def pause_s(self) -> float:
+        """How long the patient may pause before it may answer: 0 for a short turn, 1.5 s after 8 s of talk, at most 2.5 s."""
+        return max(self.min_pause_s, self.patience * min(2.5, max(0.0, 0.25 * (self._talked_s - 2.0))))
+
+    def _hold(self, now: float) -> bool:
+        """Has the patient still got the floor? Then the engine makes the model listen for this second.
+
+        Its own timing is right in a quick exchange, so that is left alone. In a long story it takes a pause of
+        half a second for the end. While it is held it goes on listening, looking, thinking and calling tools.
+        """
+        if self.mode != "tools":
+            return False
+        if self._suppress:
+            return True  # they are talking over it: close the turn
+        return not self._turn_open and self._talked_s > 0 and now - self._t_last_voice < self.pause_s()
+
     async def send_unit(self, pcm16: bytes) -> None:
         unit = self._unit_n
         body: dict[str, Any] = {"input_id": f"u{unit}", "audio_base64": pcm16_to_f32_b64(pcm16)}
@@ -677,10 +701,12 @@ class MiniCPM55Engine:
             body["video_frames"] = [base64.b64encode(pic.jpeg).decode("ascii")]
             body["max_slice_nums"] = pic.slices
             self._picture.update(frames=pic.frames, distinct=pic.distinct, age_ms=pic.age_ms)
-        forced = self._force_listen and self.mode == "plain"
+        now = time.monotonic()
+        forced = self._hold(now) or (self._force_listen and self.mode == "plain")
         if forced:
             body["force_listen"] = True
-        now = time.monotonic()
+            self._held.append(unit)
+            self.stats["held_units"] += 1
         row = self.second(unit)
         row["patient"] = int(pcm_rms(pcm16) >= VOICE_RMS)
         row["frames"] = self._picture["distinct"] if self._camera_session else 0
@@ -855,6 +881,7 @@ class MiniCPM55Engine:
                 bytes=len(pcm),
                 unit=unit,
                 rate=rate,
+                after_talk_s=self._turn_after_s,
             )
             if self._voice_on and now - self._t_last_voice < 0.3:
                 self.stats["talk_over"] += 1
@@ -877,6 +904,10 @@ class MiniCPM55Engine:
         if not self._turn_open:
             self._turn_open = True
             self._turn_t0 = time.monotonic()
+            self._turn_after_s = round(self._talked_s, 1)
+            self._talked_s = 0.0
+            if unit in self._held and not self._suppress:
+                self._note("hold_ignored", unit=unit)  # an engine built before hold.patch
 
     def _turn_over(self, unit: int, why: str) -> None:
         if self._suppress or self._turn_open:
@@ -1054,6 +1085,8 @@ class MiniCPM55Engine:
         if self._suppress:
             return
         self.stats["barges"] += 1
+        self._talked_s += self._turn_after_s  # it broke in: they are still in the same story
+        self._turn_after_s = 0.0
         if not self._turn_open:  # the model had finished; only our playback was still talking
             # Closed its turn after the patient began: it heard them before our own VAD did.
             itself = bool(self._draining_since) and self._t_turn_over >= self._t_voice_on > 0

@@ -148,9 +148,9 @@ export default function ScriptCoach({ visit, connected, room, camera, onRow }: P
   }, [connected, asked, phase, greets, at, begin]);
 
   const go = useCallback(() => {
+    if (other < 0) void send("step", { beat: beat + 1 }); // one past the last line: all said
     if (beat + 1 >= beats.length) return setPhase("judge");
     setBeat(beat + 1);
-    if (other < 0) void send("step", { beat: beat + 1 });
   }, [beat, beats.length, other, send]);
 
   // Waiting and secret messages go on by themselves.
