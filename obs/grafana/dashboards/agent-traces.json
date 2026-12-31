@@ -190,7 +190,7 @@
       },
       "targets": [
         {
-          "expr": "{compose_project=\"speechagent\", event=~\"mc55.filler|mc55.leak|mc55.you|mc55.think|mc55.tool_call|mc55.tool_error|mc55.tool_result|mc55.tool_in|mc55.look|mc55.steer|mc55.case_start|mc55.case_pass|mc55.case_fail|mc55.test_done|mc55.rehearse_start|mc55.rehearse_done|vad.bot_cut_in\"}",
+          "expr": "{compose_project=\"speechagent\", event=~\"mc55.filler|mc55.leak|mc55.you|mc55.think|mc55.tool_call|mc55.tool_error|mc55.tool_result|mc55.tool_in|mc55.look|mc55.steer|mc55.recap|mc55.memory_drop|mc55.case_start|mc55.case_pass|mc55.case_fail|mc55.test_done|mc55.rehearse_start|mc55.rehearse_done|vad.bot_cut_in\"}",
           "queryType": "range",
           "refId": "A"
         }

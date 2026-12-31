@@ -20,7 +20,9 @@ Engine facts this client relies on (llama.cpp-omni 0f7114f0):
   * a call that is still being written goes on in the next second; the engine tells
     the model by itself that a finished call has started
   * instructions are fixed at the start; later ones go in as private messages and
-    stay in memory for good, so they are sent sparingly (``steer``)
+    stay in memory until it is full, so they are sent sparingly (``steer``)
+  * when its memory is full it drops the oldest eighth, private messages too, and goes
+    on; ``visit_memory.py`` keeps the whole visit and hands it back (``_flush_recap``)
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ from interview_tools import SPECS
 from mse_desk import LOCAL, make_tools, to_msestream
 from tool_chart import ToolChart
 from trace import trace_exc, trace_stream
+from visit_memory import Gauge, VisitMemory, picture_slots
 
 LOG = logging.getLogger("minicpm55")
 OUT_RATE = 24000
@@ -126,10 +129,18 @@ async def engine_configure(**want: str) -> dict[str, Any]:
     return await asyncio.to_thread(_http_json, "/config", dict(want))
 
 
-def load_prompt() -> str:
+def short_prompt() -> bool:
+    return _env("MC55_PROMPT", "full").lower() == "short"
+
+
+def load_prompt(short: bool | None = None) -> str:
+    """minicpm55/prompt.txt, or prompt_short.txt beside it with MC55_PROMPT=short."""
     path = _env("MC55_PROMPT_FILE", "")
-    if path and Path(path).is_file():
-        text = Path(path).read_text(encoding="utf-8").strip()
+    files = [Path(path)] if path else []
+    if files and (short_prompt() if short is None else short):
+        files.insert(0, files[0].with_name("prompt_short.txt"))
+    for f in files:
+        text = f.read_text(encoding="utf-8").strip() if f.is_file() else ""
         if text:
             return text
     return DEFAULT_PROMPT
@@ -171,8 +182,11 @@ class MiniCPM55Engine:
         think: str = "",
         style: str = "",
         budget: tuple[int, int] | None = None,
+        short: bool | None = None,
+        sharp_every: int | None = None,
     ) -> None:
-        self.system_prompt = (system_prompt or load_prompt()).strip()
+        self.short = short_prompt() if short is None else short  # the short wording of the persona and the tool rules
+        self.system_prompt = (system_prompt or load_prompt(self.short)).strip()
         self.voice_id = voice_id
         self.mode = mode  # "" = take it from the engine
         self.want_video = _flag("MC55_VIDEO", True) if video is None else video
@@ -181,6 +195,12 @@ class MiniCPM55Engine:
             int(_env("MC55_VIDEO_STACK", "4")) if stack is None else stack,
             _env("MC55_VIDEO_DETAIL", "low") if detail is None else detail,
         )
+        # One second in so many is sent at high detail. 0: none. Only on top of "low": "high" is sharp all the time.
+        self.sharp_every = int(_env("MC55_SHARP_EVERY", "5")) if sharp_every is None else sharp_every
+        if self.frames.detail != "low":
+            self.sharp_every = 0
+        self._sharp: set[int] = set()  # units that went out sharp and are not answered yet
+        self._sharp_slow = 0
         self.tools = tools or make_tools()
         self.tool_specs = getattr(self.tools, "specs", SPECS)
         # client: stop our loudspeaker the moment the VAD hears the patient (fast).
@@ -201,6 +221,7 @@ class MiniCPM55Engine:
         self.think_budget = budget or (int(_env("MC55_THINK_LISTENING", "45")), int(_env("MC55_THINK_SPEAKING", "25")))
         self.tool_timeout_s = float(_env("MC55_TOOL_TIMEOUT_S", "20"))
         self.steer_every_s = float(_env("MC55_STEER_EVERY_S", "8"))
+        self.recap_min = float(_env("MC55_RECAP_MIN", "5"))  # a private summary this often; 0: none
 
         self._ws: Any = None
         self._ready = asyncio.Event()
@@ -254,12 +275,17 @@ class MiniCPM55Engine:
         self.said: list[str] = []
         self.events: deque[dict[str, Any]] = deque(maxlen=400)
         self.unit_ms: deque[float] = deque(maxlen=120)
-        self.kv = 0
+        self.kv = 0  # the engine's own number: moments, not slots (see Gauge)
+        self.gauge = Gauge()
+        self._extra: dict[int, int] = {}  # unit -> slots its picture fills beyond the moments it counts for
+        self._since_recap = 0  # seconds of the visit
+        self._recap_rev = 0
+        self._hush_unit = -1  # the second that carries a summary: it only listens
         self.stats: dict[str, Any] = {
             "turns": 0, "barges": 0, "yield_ms": [], "yield_timeouts": 0, "talk_over": 0, "cut_in": 0, "held_units": 0,
             "tool_calls": 0, "tool_errors": 0, "tool_ms": [], "tool_while_speaking": 0, "think_chars": 0,
             "padded": 0, "dropped_units": 0, "late_units": 0, "reconnects": 0,
-            "tool_late": 0, "tool_repeats": 0, "leaks": 0, "steers": 0, "fillers": 0, "looks": 0,
+            "tool_late": 0, "tool_repeats": 0, "leaks": 0, "steers": 0, "recaps": 0, "forgot_s": 0, "sharp": 0, "fillers": 0, "looks": 0,
             "calls_while": {"talking": 0, "listening": 0, "silence": 0},
         }  # fmt: skip
         # tools: calls being written, calls being worked on, and what happened, for the page and the tests
@@ -267,7 +293,10 @@ class MiniCPM55Engine:
         self._working: dict[str, str] = {}
         self.lane: deque[dict[str, Any]] = deque(maxlen=60)
         self.chart = ToolChart(self.tool_specs, self._note)
-        self.captions = Captions(_env("MC55_CAPTIONS_URL", "") if _flag("MC55_CAPTIONS", True) else "", self.chart.caption, self._note)
+        self.captions = Captions(_env("MC55_CAPTIONS_URL", "") if _flag("MC55_CAPTIONS", True) else "", self._caption, self._note)
+        self.memory: VisitMemory = getattr(self.tools, "memory", None) or VisitMemory()
+        self.memory.clock = self.chart._now
+        self._can_look_up = any((t.get("function") or t).get("name") == "recall_visit_moments" for t in self.tool_specs)
         self._owed: dict[str, Any] | None = None  # a result it has not spoken after yet
         self._steer_next = ""
         self._steer_last = ""
@@ -314,6 +343,10 @@ class MiniCPM55Engine:
             "lag_units": self.lag_units,
             "rx_age_ms": _ms(self._t_last_rx, now),
             "kv": self.kv,
+            "memory_pct": self.gauge.percent,
+            "memory_left_s": self.gauge.left_s,
+            "memory_drops": self.gauge.drops,
+            "forgot_s": s["forgot_s"], "recaps": s["recaps"],
             "cost_all_ms_p50": round(costs[len(costs) // 2], 1) if costs else -1,
             "cost_all_ms_max": round(costs[-1], 1) if costs else -1,
             "camera": self._camera_session,
@@ -404,6 +437,7 @@ class MiniCPM55Engine:
             health = await engine_health()
             if health.get("ready"):
                 self.voice_id = str(health.get("voice") or self.voice_id)
+                self.gauge = Gauge(int(health.get("ctx") or 0))
                 return "plain" if health.get("mode") == "plain" else "tools"
             if health.get("phase") == "failed":
                 break
@@ -420,6 +454,8 @@ class MiniCPM55Engine:
                 "\n\nThe visit is already under way and the line dropped for a moment. Do not greet again. "
                 "The last things you said were: " + " / ".join(self.said[-6:])[-900:]
             )
+            known = self.memory.summary(self._can_look_up) if self.mode == "tools" and self.recap_min > 0 else ""
+            text += f"\n\n{known}" if known else ""  # it comes back with an empty memory
         payload: dict[str, Any] = {"mode": "full_duplex", "use_tts": True}
         if self._camera_session:
             payload["max_slice_nums"] = self.frames.max_slices
@@ -434,7 +470,7 @@ class MiniCPM55Engine:
             return {"type": "session.init", "payload": payload}
         rules = getattr(self.tools, "rules", None)
         if callable(rules):
-            text += "\n\n" + rules()
+            text += "\n\n" + (rules(short=True) if self.short else rules())
         prefix = framing(self.style, self.think, self._camera_session)
         payload.update(
             fc_duplex=True,
@@ -474,7 +510,8 @@ class MiniCPM55Engine:
             "session_open", mode=self.mode, camera=self._camera_session, stack=self.frames.stack,
             detail=self.frames.detail, voice_id=self.voice_id, generation=self._generation,
             style=self.style, toolset=(os.environ.get("MC55_TOOLSET") or "lean").strip().lower(),
-            think=self.think, barge=self.barge,
+            think=self.think, barge=self.barge, prompt="short" if self.short else "full", prompt_chars=len(self.system_prompt),
+            sharp_every=self.sharp_every, ctx=self.gauge.ctx,
         )  # fmt: skip
         if first and self.opening and self.mode == "tools":
             self.chart.add("guidance", OPENING, self._while(), "opening")
@@ -502,6 +539,10 @@ class MiniCPM55Engine:
         self._generation += 1
         self._unit_n = self._acked = 0
         self._unit_sent.clear()
+        self._extra.clear()
+        self._sharp.clear()
+        self.gauge.reset()
+        self._since_recap, self._hush_unit = 0, -1
         self._writing.clear()
         self._working.clear()
         self.chart.lost("The connection to the model was lost.")
@@ -691,16 +732,26 @@ class MiniCPM55Engine:
             return False
         if self._suppress:
             return True  # they are talking over it: close the turn
+        if self._hush_unit == self._unit_n and not self._turn_open:
+            return True  # a summary has just gone in: nothing to say to that
         return not self._turn_open and self._talked_s > 0 and now - self._t_last_voice < self.pause_s()
 
     async def send_unit(self, pcm16: bytes) -> None:
+        self._since_recap += 1
+        await self._flush_recap(time.monotonic())
         unit = self._unit_n
         body: dict[str, Any] = {"input_id": f"u{unit}", "audio_base64": pcm16_to_f32_b64(pcm16)}
         if self._camera_session:
-            pic = await asyncio.to_thread(self.frames.compose)
+            sharp = self.sharp_every > 0 and unit % self.sharp_every == self.sharp_every - 1 and self.lag_units <= 1
+            pic = await asyncio.to_thread(self.frames.compose, None, sharp)
+            if sharp and pic.age_ms >= 0:
+                self._sharp.add(unit)
+                self.stats["sharp"] += 1
             body["video_frames"] = [base64.b64encode(pic.jpeg).decode("ascii")]
             body["max_slice_nums"] = pic.slices
             self._picture.update(frames=pic.frames, distinct=pic.distinct, age_ms=pic.age_ms)
+            slots, moments = picture_slots(*pic.size, pic.slices)
+            self._extra[unit] = slots - moments
         now = time.monotonic()
         forced = self._hold(now) or (self._force_listen and self.mode == "plain")
         if forced:
@@ -755,6 +806,41 @@ class MiniCPM55Engine:
             self._note("steer", text=text[:160])
             self._show("guidance", text=text[:160])
             self.chart.add("guidance", text, self._while())
+
+    def recap_every_s(self) -> float:
+        """Often enough that a summary is still in memory when what it covers has been dropped. 0: never."""
+        if self.mode != "tools" or self.recap_min <= 0:
+            return 0.0
+        every, fits = self.recap_min * 60, self.gauge.span_s
+        return max(60.0, min(every, 0.4 * fits)) if fits else every
+
+    async def _flush_recap(self, now: float) -> None:
+        """The visit so far, as a private message, before the model has forgotten the first part of it.
+
+        It goes in while the patient is telling something longer, when the model only listens anyway. If that does not
+        happen for 45 s, it goes in when nobody expects an answer, and the model is made to listen for that one second.
+        """
+        every = self.recap_every_s()
+        late = self._since_recap - every
+        if not every or late < 0 or self._suppress or self.generating:
+            return
+        story = self._voice_on and self._talked_s > 6 and self._hold(now)
+        if not story and (late < 45 or self._waits_for_answer(now)):
+            return
+        if self.memory.rev == self._recap_rev and late < every:
+            return  # nothing new, and the last one is still in its memory
+        text = self.memory.summary(self._can_look_up)
+        if not text or not await self.inject(text):
+            return
+        self._since_recap, self._recap_rev, self._hush_unit = 0, self.memory.rev, self._unit_n
+        self.stats["recaps"] += 1
+        self._note("recap", text=text, chars=len(text), kept=len(self.memory.entries), memory_pct=self.gauge.percent, story=int(story))
+        self._show("guidance", text="Summary of the visit so far")
+        self.chart.add("guidance", text, self._while(), "recap")
+
+    def _waits_for_answer(self, now: float) -> bool:
+        """The patient has spoken, or is speaking, and it has not answered yet."""
+        return self._talked_s > 0 and now - self._t_last_voice < 8.0
 
     # ---- down --------------------------------------------------------------------------------
 
@@ -838,13 +924,48 @@ class MiniCPM55Engine:
             return
         n = int(input_id[1:])
         self._acked = max(self._acked, n + 1)
+        self._measure(n, int(metrics.get("kv_cache_length") or 0))
         for old in [k for k in self._unit_sent if int(k[1:]) <= n]:
             del self._unit_sent[old]
         ms = (time.monotonic() - sent) * 1000.0
         self.unit_ms.append(ms)
         self.second(n)["cost_ms"] = int(ms)
+        self._mind_sharp(n, ms)
         if ms > 1000:
             self.stats["late_units"] += 1
+
+    def _mind_sharp(self, unit: int, ms: float) -> None:
+        """Sharp pictures must never cost it its timing: three slow ones, and there are no more in this visit."""
+        if unit not in self._sharp:
+            return
+        self._sharp = {k for k in self._sharp if k > unit}
+        self._sharp_slow += ms > 800
+        if self._sharp_slow >= 3 and self.sharp_every:
+            self.sharp_every = 0
+            self._note("sharp_off", last_ms=int(ms), sent=self.stats["sharp"])
+
+    def _measure(self, unit: int, moments: int) -> None:
+        """How full its memory is, and whether it has just forgotten something."""
+        if not moments:
+            return
+        came = [k for k in self._extra if k <= unit]
+        gone = self.gauge.second(moments, sum(self._extra.pop(k) for k in came), max(1, len(came)))
+        if not gone:
+            return
+        self.stats["forgot_s"] += gone
+        self._note("memory_drop", seconds=gone, total_s=self.stats["forgot_s"], drops=self.gauge.drops, kept=len(self.memory.entries))
+        self._show("forgot", text=f"the oldest {gone} s")
+        self.chart.add(
+            "memory", f"Its own memory was full, so the engine dropped the oldest {gone} s of sound and picture. "
+            f"The notes and words of the whole visit are kept outside it ({len(self.memory.entries)} entries).",
+        )  # fmt: skip
+
+    def _caption(self, n: int, text: str) -> None:
+        """The recogniser has written down a stretch of the patient's voice: for the chart, and for looking up later."""
+        span = self.chart.spans.get(n)
+        self.chart.caption(n, text)
+        if span and text:
+            self.memory.heard(text, span["t"] if span["text"] == text else span["t1"])  # a long story comes in parts
 
     def _on_text(self, text: str, unit: int) -> None:
         if not text:
@@ -940,6 +1061,7 @@ class MiniCPM55Engine:
         text = self._turn_text.strip()
         if text:
             self.chart.said(text)
+            self.memory.spoke(text, self.chart._now() - max(0.0, time.monotonic() - self._turn_t0))
             self.said.append(text)
             del self.said[:-40]
             slip = LEAK.search(text)

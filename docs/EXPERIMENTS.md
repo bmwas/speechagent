@@ -65,7 +65,8 @@ The patient is a recorded synthetic voice and a drawn picture, so every run is t
 | Does it do so with msestream's own tool list? | `test silent_full desk_full` | | compare with the short tools |
 | Is it quick, brief, and easy to interrupt? | `test` | 20 min | see the next table |
 | Does it see more than one moment a second? | `test vision` | with `memory voices`: 45 min | you compare: which setting is worth its cost |
-| Does it remember the start after 15 minutes? | `test memory` (5.5 only) | | both facts are right |
+| Does it lead better with shorter instructions? | `test wording` (5.5 only) | 15 min | the last line names the wording to use |
+| Does it remember the start of a long visit? | `test memory --minutes 30` (5.5 only) | | it had to forget, and both facts are right |
 | Which wording keeps it quietest? | `test styles --repeat 1` (5.5 only) | 8 min | it names the best `MC55_STYLE` |
 | How much thinking can the card carry? | `test speed` (5.5 only) | | it names the largest budget that keeps up |
 | How does SophonV2 do? | `test-sophon silent senses mind` | | compare the two reports |

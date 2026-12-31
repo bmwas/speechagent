@@ -1,6 +1,6 @@
 """The SophonV2 voices, for MiniCPM-o 5.5.
 
-Same seven recordings as msestream (mouth/cosyvoice/voices). They are copied
+The same seven recordings as msestream (mouth/cosyvoice/voices). They are copied
 from your msestream checkout by ``scripts/mc55.sh voices`` into the git-ignored
 models folder; this public repo holds only their names and checksums.
 
@@ -39,6 +39,7 @@ VOICES: tuple[Voice55, ...] = (
     Voice55("clara", "Clara", "female", "American"),
     Voice55("lawton", "Lawton", "male", "American"),
     Voice55("maddux", "Maddux", "male", "American"),
+    Voice55("own", "Own", "original", "your own recording: models/minicpm55/voices/own/source.wav"),
     Voice55(BUNDLED, "Bundled", "original", "the voice that ships with MiniCPM-o 5.5"),
 )
 _BY_ID = {v.id: v for v in VOICES}

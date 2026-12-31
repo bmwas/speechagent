@@ -41,6 +41,7 @@ class FakeEngine:
         self.script = None  # one call a unit: what it heard in, what it says, thinks and calls out
         self.bad_call = False
         self.obeys = True  # False: an engine built before hold.patch
+        self.memory = 0  # moments at which it drops its oldest part; 0: never
         self.stubborn = 0  # units it keeps talking after being interrupted
         self.kill_at = -1  # drop the socket at this unit
         self.close_at: tuple[int, str] | None = None
@@ -163,6 +164,8 @@ class FakeEngine:
                     return await fail(reason)
                 await asyncio.sleep(self.unit_s)
                 kv += 95
+                if self.memory and kv > self.memory:
+                    kv -= self.memory // 4  # its memory is full: the oldest part goes
 
                 todo: list[dict] = []
                 text = None

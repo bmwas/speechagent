@@ -13,6 +13,9 @@ Cells are cropped to 4:3. That is not cosmetic: with a 16:9 picture the engine
 cuts a 2 x 2 grid into three tall strips. At 4:3 its cuts land on the joints, so
 at "high" detail every frame gets a full 64 vision tokens of its own.
 
+"low" can have a sharp second now and then (``MC55_SHARP_EVERY``): the same grid at "high" detail. All of it at
+"high" would fill the model's memory four times as fast.
+
 ``focus`` is the model looking closer: for a few seconds it gets one frame, or one part
 of it, large and in full detail instead of the grid. Needed for anything written.
 """
@@ -55,6 +58,7 @@ class Picture:
     distinct: int  # how many of them were different camera frames
     age_ms: int  # age of the newest one; -1 for a blank picture
     slices: int = 1  # how many detailed parts the engine may cut it into
+    size: tuple[int, int] = (640, 480)
 
 
 def crop_4_3(img: Image.Image) -> Image.Image:
@@ -139,13 +143,13 @@ class FrameStacker:
             out.append(min(frames, key=lambda f: abs(f[0] - want)))
         return out
 
-    def compose(self, now: float | None = None) -> Picture:
-        """Slow part (resize + JPEG): call it from a worker thread."""
+    def compose(self, now: float | None = None, sharp: bool = False) -> Picture:
+        """Slow part (resize + JPEG): call it from a worker thread. ``sharp``: this one at high detail."""
         now = time.monotonic() if now is None else now
         if not self.fresh(now):
             if self._blank is None:
                 self._blank = to_jpeg(Image.new("RGB", self.cell, (127, 127, 127)))
-            return Picture(self._blank, 1, 0, -1, self.max_slices)
+            return Picture(self._blank, 1, 0, -1, self.max_slices, self.cell)
         if now < self._focus_until:
             t, raw, size, fmt = self._frames[-1]
             img = _decode(raw, size, fmt)
@@ -154,7 +158,7 @@ class FrameStacker:
                 w, h = img.size
                 img = img.crop((int(x0 * w), int(y0 * h), int(x1 * w), int(y1 * h)))
             cw, ch, slices = _PLAN[(1, "high")]
-            return Picture(to_jpeg(crop_4_3(img).resize((cw, ch), Image.LANCZOS), 92), 1, 1, int((now - t) * 1000), slices)
+            return Picture(to_jpeg(crop_4_3(img).resize((cw, ch), Image.LANCZOS), 92), 1, 1, int((now - t) * 1000), slices, (cw, ch))
         chosen = self.pick(now)
         cache: dict[float, Image.Image] = {}
         images = []
@@ -162,8 +166,10 @@ class FrameStacker:
             if t not in cache:
                 cache[t] = _decode(raw, size, fmt)
             images.append(cache[t])
-        picture = to_jpeg(grid(images, self.cell))
-        return Picture(picture, self.stack, len(cache), int((now - chosen[-1][0]) * 1000), self.max_slices)
+        cw, ch, slices = _PLAN[(self.stack, "high" if sharp else self.detail)]
+        picture = grid(images, (cw, ch))
+        age = int((now - chosen[-1][0]) * 1000)
+        return Picture(to_jpeg(picture), self.stack, len(cache), age, slices, picture.size)
 
     def prompt_line(self) -> str:
         if self.stack == 1:

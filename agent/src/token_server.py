@@ -799,6 +799,10 @@ async def api_live(request: Request):
         # MiniCPM-o 5.5
         "mode": snap.get("mode"),
         "camera": snap.get("camera"),
+        "memory_pct": snap.get("memory_pct"),
+        "memory_left_s": snap.get("memory_left_s"),
+        "forgot_s": snap.get("forgot_s"),
+        "recaps": snap.get("recaps"),
         "frames_per_s": snap.get("frames_per_s"),
         "lag_units": snap.get("lag_units"),
         "tool_calls": snap.get("tool_calls"),

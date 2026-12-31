@@ -20,7 +20,7 @@ export type Step = {
 export type Row = {
   n: number;
   rev: number;
-  kind: "call" | "thought" | "finding" | "guidance" | "announced" | "scene";
+  kind: "call" | "thought" | "finding" | "guidance" | "announced" | "scene" | "memory";
   t: number;
   during: During;
   text?: string;
@@ -157,6 +157,9 @@ export function timing(row: Row, chart: Chart): string {
 
 export type Lane = "you" | "it" | "quiet" | "tool" | "out";
 
+/** Guidance with a name of its own. */
+const SENT: Record<string, string> = { opening: "Opening instruction", recap: "Summary of the visit so far" };
+
 /** A step in words. The patient's voice comes from its own stretch, which may still be growing. */
 export function phrase(step: Step, chart: Chart): { lane: Lane; title: string; text: string } {
   const tool = label(step.name);
@@ -178,7 +181,7 @@ export function phrase(step: Step, chart: Chart): { lane: Lane; title: string; t
     case "finding":
       return { lane: "out", title: `A finding came in${step.name ? ` from ${step.name}` : ""}`, text };
     case "guidance":
-      return { lane: "out", title: step.name === "opening" ? "Opening instruction" : "Guidance came in", text };
+      return { lane: "out", title: SENT[step.name ?? ""] ?? "Guidance came in", text };
     case "thought":
       return { lane: "quiet", title: "It thought", text };
     case "called":
@@ -216,7 +219,7 @@ export function after(chain: Step[] | undefined): string {
         result: `${label(s.name)} returned`,
         later: `late answer of ${label(s.name)}`,
         finding: "a finding",
-        guidance: s.name === "opening" ? "the opening instruction" : "guidance",
+        guidance: SENT[s.name ?? ""]?.toLowerCase().replace(/^/, "the ") ?? "guidance",
         thought: "its thought",
         called: `calling ${label(s.name)}`,
       })[s.what as string] ?? "",

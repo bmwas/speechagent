@@ -28,6 +28,8 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, available_timezones
 
+from visit_memory import VisitMemory
+
 LOG = logging.getLogger(__name__)
 MENUS = ("lean", "msestream")
 # What the patient asked for: speak at once, then give the result.
@@ -128,6 +130,36 @@ def problem(name: str, args: dict[str, Any], specs: list[dict[str, Any]]) -> str
     return ""
 
 
+def short_rules(names: list[str]) -> str:
+    """The same rules in a third of the words (MC55_PROMPT=short)."""
+    lines = {
+        "note": "after each new fact about the patient's own life or health, and each sign you see or hear. Nothing about other people.",
+        "ask_item": "when your question opens a new topic.",
+        "recall_visit_moments": "when they ask what they said, and silently before you ask about something from long ago.",
+        "look_closer": "when you cannot make out what they hold up.",
+        "escalate_safety_alert": "as soon as they speak of harm to themselves or others. Then ask them about it.",
+        "request_specialist": "only for what your own eyes and ears cannot settle.",
+        "check_visibility": "when you cannot find the patient in the picture.",
+    }
+    rest = [n for n in names if n not in lines]
+    out = [
+        "# Tools",
+        "Thinking and tool calls are silent. They happen in the ai_non_spoken_slot while you listen or talk. Never mention "
+        "them: no \"let me check\", no \"one moment\", no \"hmm\", no tool names.",
+        *(f"- {n}: {lines[n]}" for n in names if n in lines),
+    ]
+    asked, silent = [n for n in rest if n in ANSWERS], [n for n in rest if n not in ANSWERS]
+    if asked:
+        out.append(f"- {', '.join(asked)}: when they ask for it. Then say the result in one sentence.")
+    if silent:
+        out.append(f"- {', '.join(silent)}: silently, only when it is needed.")
+    out.append(
+        "A result is the only proof. Without one you do not know: say so, never guess. A result marked silent only guides your "
+        "next question."
+    )
+    return "\n".join(out)
+
+
 def rules(names: list[str]) -> str:
     """How to use the tools, in the terms the model was trained with (slots, silent calls, results)."""
 
@@ -159,6 +191,11 @@ def rules(names: list[str]) -> str:
         )
     if has("ask_item"):
         out.append("- ask_item: when your question opens a new topic.")
+    if has("recall_visit_moments"):
+        out.append(
+            "- recall_visit_moments: also for yourself, silently, before you ask about something they may have told you long "
+            "ago. Your own memory of the first part of a long visit fades. This keeps all of it."
+        )
     if has("look_closer"):
         out.append("- look_closer: when something is held up, written or drawn and you cannot make it out yet. Then look again before you speak about it.")
     if has("request_specialist"):
@@ -271,9 +308,10 @@ class MseDesk:
         self.alerts: list[dict[str, str]] = []
         self.screen = ""
         self.calls: list[Call] = []
+        self.memory = VisitMemory()  # the whole visit; the client adds what was said
 
-    def rules(self) -> str:
-        return rules(self.names)
+    def rules(self, short: bool = False) -> str:
+        return short_rules(self.names) if short else rules(self.names)
 
     async def run(self, name: str, args: Any) -> str:
         return (await self.answer(name, args)).wire()
@@ -306,8 +344,12 @@ class MseDesk:
     def _keep(self, name: str, a: dict[str, Any], out: Answer) -> None:
         if name == "note":
             self.notes.append({"topic": str(a.get("kind") or ""), "note": str(a.get("text") or "")[:300]})
+            self.memory.note(str(a.get("text") or "")[:300])
+        elif name == "ask_item":
+            self.memory.topic(str(a.get("item") or ""))
         elif name == "escalate_safety_alert":
             self.alerts.append({"kind": str(a.get("kind") or ""), "text": str(a.get("text") or "")[:300]})
+            self.memory.alert(str(a.get("text") or "")[:300])
         elif name == "show_message" and out.status == "shown":
             self.screen = str(a.get("text") or "")[:200]
         elif name == "clear_message":
@@ -325,11 +367,8 @@ class MseDesk:
         if name == "look_closer":
             return Answer("ok", f"The next four pictures are larger. Part: {a.get('part') or 'all'}.", private=True)
         if name == "recall_visit_moments":
-            want = set(re.findall(r"[a-z]{3,}", str(a.get("query") or "").lower())) - {"the", "patient", "said", "about", "what"}
-            hits = [n["note"] for n in self.notes if want & set(re.findall(r"[a-z]{3,}", n["note"].lower()))]
-            if hits:
-                return Answer("ok", "Earlier in this visit the patient said: " + " / ".join(hits[-3:]))
-            return Answer("nothing_found", "There is no record of that. You do not know what they said about it.")
+            found, text = self.memory.lookup(str(a.get("query") or ""))
+            return Answer("ok" if found else "nothing_found", text)
         if name in LATE:
             who = "The camera check" if name == "check_visibility" else f"The {a.get('recipient') or 'colleague'}"
             return Answer("not_assessable", f"{who} could not tell. You do not know this.", 3.0, private=True)

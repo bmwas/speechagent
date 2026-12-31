@@ -269,6 +269,7 @@ const KIND: Record<Exclude<Row["kind"], "call">, string> = {
   guidance: "Guidance sent in",
   announced: "Announced its silent work",
   scene: "Scene",
+  memory: "It forgot",
 };
 
 /** A thought, something sent in, or a voice: one line, with what came before it. */
@@ -283,7 +284,7 @@ function Line({ x, picked }: { x: Row | Span; picked: boolean }) {
       <span className="slip-when">{stamp(x.t)}</span>
       <b>{title}</b>
       <span>
-        {!voice && x.name && x.name !== "opening" && x.kind !== "scene" ? `${label(x.name)}: ` : ""}
+        {!voice && x.name && x.name !== "opening" && x.kind !== "scene" ? `${x.name === "recap" ? "Summary" : label(x.name)}: ` : ""}
         {text}
         {voice && x.cut ? " (cut off by you)" : ""}
         {why && <small>After: {why}</small>}

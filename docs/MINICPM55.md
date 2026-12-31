@@ -57,6 +57,47 @@ It also fetches OpenBMB's own instructions for the two lanes and copies msestrea
 | Short tools (`MC55_TOOLSET=lean`) | While it talks it writes about 25 tokens a second. A short call is done in about a second. |
 | A check on every reply | "Let me check", "one moment", "hmm" and tool names are counted on the page and in the logs (`mc55.filler`, `mc55.leak`). Grafana **Agent traces** also shows `mc55.look`, `mc55.steer`, `mc55.case_fail`, `mc55.test_done`, and `vad.bot_cut_in`. Traces use the async `SA_TRACE` writer and do not block the unit loop. |
 
+### A long visit
+
+Its own memory (`MC55_CTX`) fills with every second of sound and picture. When it is full, the engine drops the oldest eighth and goes
+on. It keeps its instructions and part of what it said and noted itself. What the patient said and showed in those minutes is gone.
+
+| `MC55_CTX` | `MC55_VIDEO_DETAIL=low` | `high` |
+| --- | --- | --- |
+| `131072` | about 23 minutes | about 6 |
+| `262144`, the model's limit | about 47 | about 12 |
+
+One sharp second in five (`MC55_SHARP_EVERY=5`, the default) turns 23 into about 14 minutes, and 47 into about 30: use `262144` with it.
+Worked out from the engine's source, not measured. The page shows the real state as "memory". `262144` should take about 2.5 GB more.
+
+`agent/src/visit_memory.py` keeps the whole visit outside the model, and gives it back in three ways:
+
+- **Looked up.** `recall_visit_moments` searches its notes, the patient's words from the captions, and the question each of them answered.
+  Those words can be misheard, and the answer says so. Nothing found: it gets its list of notes and is told that it does not know.
+- **Unasked.** Every `MC55_RECAP_MIN` minutes a private summary goes in: alerts, notes, longer answers it did not note, topics opened.
+  It goes in while the patient tells something longer; if that does not happen for 45 s, in a quiet moment. With a small memory it
+  goes in more often, so that the last summary is always still there. The chart shows it as "Summary".
+- **After a dropped line.** The new session starts with the same summary.
+
+No model writes the summary, and nothing waits for it. All of it is in memory only and gone when the visit ends. Without captions, only
+its own notes can be found.
+
+To see it forget within minutes, set `MC55_CTX=32768` (about 5 minutes), run `scripts/start_speechagent.sh up`, then
+`scripts/mc55.sh test memory --minutes 15`. Set it back afterwards. `MC55_RECAP_MIN=0` shows how it does without summaries.
+
+### A voice of your own
+
+msestream's recordings read a sales text. A clone copies the manner as well as the sound, so 8 to 10 seconds of calm, natural
+clinical speech should serve better (only the first 10 are used): one person who has agreed to it, no music, no laughter, American English.
+Then, with no visit open:
+
+```bash
+mkdir -p models/minicpm55/voices/own && rm -f models/minicpm55/voices/own/prompt_cache.gguf
+ffmpeg -y -i my-recording.m4a -ac 1 -ar 16000 models/minicpm55/voices/own/source.wav
+scripts/mc55.sh voices        # about 6 GB free on the card, two minutes
+scripts/mc55.sh voice own     # or choose "Own" on the page
+```
+
 ### The ten tools
 
 `MC55_TOOLSET=lean`. Nine follow msestream's interviewer; `look_closer` exists only here. They keep everything in memory until the visit ends. Nothing reaches msestream. "Silent" means the patient must not notice the call.
@@ -69,7 +110,7 @@ It also fetches OpenBMB's own instructions for the two lanes and copies msestrea
 | `look_closer` | get one part of the picture larger, for four seconds | yes |
 | `check_visibility` | ask whether the patient is in the picture | yes |
 | `escalate_safety_alert` | alert the team when they speak of harm | yes |
-| `recall_visit_moments` | look up what the patient said earlier | no: it answers a question |
+| `recall_visit_moments` | look up what the patient said earlier, also what its own memory has dropped | no: it answers a question |
 | `get_time` | the time in a city | no: it answers a question |
 | `show_message`, `clear_message` | words on the patient's screen, on and off | no: they were asked for |
 
@@ -253,7 +294,8 @@ Run `test speed`. If a higher budget "keeps up", put it in `minicpm55.env` (`MC5
 | Does it speak up on its own? | `initiative`: a red circle appears on camera; and 25 s of silence | yes |
 | Does it see more than one moment a second? | `vision`: 3 colours of 0.25 s each, and a ball crossing in 0.8 s, at 1, 4 and 9 frames a second | yes (its own 1 a second) |
 | Does it see while it is talking? | `vision`: a colour shown during its own answer | yes |
-| Does it remember after 15 minutes? | `memory`: two facts at the start, asked at the end, run faster than real time | no |
+| Does it remember the start of a long visit? | `memory --minutes 30`: two facts at the start, asked at the end, run faster than real time. The report says whether it had to forget anything | no |
+| Does it lead better with fewer instructions? | `wording`: one recorded interview under `full` and `short`; names the better one, about 15 minutes with `--repeat 3` | no |
 | Same voices, American? | `voices`: one recording each; judge by ear | by ear |
 | Does it hear tone, a sigh, tears? | on the page, with a person; synthetic speech has no real feeling in it | by ear |
 | Does it fit? | GPU memory at the top of `report.md` | `nvidia-smi` |
@@ -269,12 +311,13 @@ A FAIL is a finding about the model unless the row says "could not run".
 | `minicpm55/supervisor.py` | runs the engine; owns voice and mode, which it can only take at start; restarts it if it dies |
 | `minicpm55/prepare.py`, `les_unpack.py` | download; if the file is packed for streaming from disk, rewrites it once for NVIDIA and verifies it byte for byte |
 | `minicpm55/Dockerfile.voices`, `voices.lock`, `build_voices.py`, `voices.sha256` | turns the SophonV2 recordings into 5.5 voice files |
-| `minicpm55/prompt.txt` | the interviewer prompt; edit it and reconnect, no rebuild |
+| `minicpm55/prompt.txt`, `prompt_short.txt` | the interviewer prompt, and the short one for `MC55_PROMPT=short`; edit and reconnect, no rebuild |
 | `minicpm55.env` | every setting, with comments |
 | `docker-compose.minicpm55.yml` | the extra services, layered over the normal file |
 | `agent/src/minicpm55.py` | the full-duplex client |
 | `agent/src/frame_stack.py` | 1, 4 or 9 frames a second in one picture |
 | `agent/src/mse_desk.py` | msestream's interviewer tools, short and full, in memory only; the rules for using them |
+| `agent/src/visit_memory.py` | the whole visit, kept outside the model: looking up, the summary, and how full its own memory is |
 | `agent/src/mse_cases.py`, `mc55_scenes.py` | the 49 cases, and the drawn patient in them |
 | `agent/src/duplex_style.py` | the wording that tells the model how to use its silent lane |
 | `agent/tests/rehearse.py` | the cases with a scripted stand-in instead of the model |
@@ -298,7 +341,8 @@ Change `minicpm55.env`, then `scripts/start_speechagent.sh rebuild` (for `MC55_Q
 - `MC55_VIDEO_STACK=1|4|9` and `MC55_VIDEO_DETAIL=low|high`: use what `vision` shows is worth its cost.
 - `scripts/mc55.sh mode plain`: no thinking or tools. In this mode only, `MC55_LS_MODE=binary` with
   `MC55_SPEAK_THRESHOLD` above 0.5 makes it slower to take the floor.
-- `MC55_QUANT=Q8_0` with `MC55_CTX=32768`: closer to the original weights, tight on 48 GB. Run `setup` again.
+- `MC55_QUANT=Q8_0`: closer to the original weights. Run `setup` again. It should fit with `MC55_CTX=131072` and 4 to 5 GB to spare (an
+  estimate); if it does not load, use `65536`. With `32768` it forgets after 5 minutes.
 
 ## Every setting
 
@@ -307,11 +351,13 @@ In [`minicpm55.env`](../minicpm55.env), on top of `.env`. A variable set in your
 | Setting | Value | What it does | After a change |
 | --- | --- | --- | --- |
 | `MC55_QUANT` | `Q4_K_M` | size of the model; `Q8_0` is closer to the original | `mc55.sh setup`, then `up` |
-| `MC55_CTX` | `131072` | memory of a visit in tokens | `up` |
+| `MC55_CTX` | `131072` | memory of a visit: about 23 minutes; `262144` about 47 ([a long visit](#a-long-visit)) | `up` |
 | `MC55_PICTURE_PREP` | `cpu` | where pictures are resized | `up` |
 | `MC55_VOICE`, `MC55_MODE` | `prentiss`, `tools` | for the first start only | `mc55.sh voice NAME`, `mc55.sh mode tools` or `plain` |
 | `MC55_VIDEO` | `1` | `0`: sound only | `rebuild` |
 | `MC55_VIDEO_STACK`, `MC55_VIDEO_DETAIL` | `4`, `low` | pictures a second (1, 4, 9) and how fine | `rebuild` |
+| `MC55_SHARP_EVERY` | `5` | with `low`: one second in so many is sent at `high`; `0` = none. Three slow ones end it for the visit | `rebuild` |
+| `MC55_PROMPT` | `full` | `short`: a third of the words for the interviewer and the tool rules | `rebuild` |
 | `MC55_BARGE`, `MC55_BARGE_AFTER_S` | `client`, `0.7` | who stops the voice, and after how much of yours | `rebuild` |
 | `MC55_PATIENCE` | `1` | how long it waits out pauses in a long story; `0` = the model alone decides | `rebuild` |
 | `MC55_FORCE_LISTEN` | `0` | plain mode: order it to listen after an interruption | `rebuild` |
@@ -322,9 +368,10 @@ In [`minicpm55.env`](../minicpm55.env), on top of `.env`. A variable set in your
 | `MC55_TOOL_TIMEOUT_S` | `20` | a slower tool is answered "late"; its answer follows | `rebuild` |
 | `MC55_TOOL_DELAY_S` | `0` | makes tools slow on purpose | `rebuild` |
 | `MC55_STEER_EVERY_S` | `8` | private guidance goes in at most this often | `rebuild` |
+| `MC55_RECAP_MIN` | `5` | a private summary of the visit every so many minutes; `0` = never | `rebuild` |
 | `MC55_OPENING` | `1` | it greets first | `rebuild` |
 | `MC55_LS_MODE`, `MC55_SPEAK_THRESHOLD` | `legacy`, `0.5` | plain mode: how it decides to speak | `rebuild` |
-| `MC55_CAPTIONS` | `1` | your words on the chart and in the logs | `rebuild` |
+| `MC55_CAPTIONS` | `1` | your words on the chart, in the logs, and for looking up later | `rebuild` |
 | `PLAYOUT_START_MS`, `PLAYOUT_REBUFFER_MS` | `250`, `250` | speech held back before playing | `rebuild` |
 
 `rebuild` and `up` stand for `scripts/start_speechagent.sh rebuild` and `up`. The prompt, `minicpm55/prompt.txt`, needs neither: reconnect.
@@ -353,8 +400,9 @@ that gateway. It is worth writing only if the tests above go well.
 | msestream relies on | With 5.5 |
 | --- | --- |
 | The patient's words in text | No change. They come from msestream's own speech recognition, not from the interviewer model. |
-| New instructions and leads during the visit | 5.5 fixes its instructions at the start. Later ones go in as private messages: `steer()` sends the newest at most every 8 seconds, because each one stays in memory. **Decided by the `steer` test.** |
+| New instructions and leads during the visit | 5.5 fixes its instructions at the start. Later ones go in as private messages: `steer()` sends the newest at most every 8 seconds, because each one takes room in its memory. **Decided by the `steer` test.** |
 | Tools, and findings that arrive late | Lean calls become msestream's own (`to_msestream`). Each call is answered once; a finding goes in with `finding()`. A tool slower than 20 s is answered "late" and its result follows. **Decided by `silent`, `desk` and their `_full` versions.** |
+| Memory of a long visit | msestream shows SophonV2 the last four exchanges and keeps the rest itself: questions and answers, the map of topics, the chart. For 5.5 the same account can replace the text of `VisitMemory.summary()`, and `recall_visit_moments` can go to msestream's own search. That search covers the moments the Examiner saved, so keep the search over everything said as well. |
 | "Reply now" from the conductor | Only as a private message; the model may still wait. |
 | Speaking an exact sentence | No equivalent. msestream's gateway offers it, but visits do not use it today. |
 | Checking a question before it is voiced (already asked, already answered) | Not possible as it is: words and sound come out together. The bridge would have to hold each second back. |

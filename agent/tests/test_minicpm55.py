@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -31,6 +32,7 @@ from minicpm55 import FILLER, LEAK, MiniCPM55Engine  # noqa: E402
 from duplex_style import SHORT_PROTOCOL, STYLES, extract, framing, protocol  # noqa: E402
 from mc55_bench import Rig, assets  # noqa: E402
 from mse_cases import ALL, EXPECT, LINES, QUAL, explain, examples_cards, examples_payload  # noqa: E402
+from visit_memory import Gauge, VisitMemory, picture_slots  # noqa: E402
 from mse_desk import LOCAL, TOPICS, Answer, MseDesk, catalogue, clock, lean_specs, make_tools, msestream_specs, problem, rules, to_msestream  # noqa: E402
 
 LOUD = (np.sin(np.arange(320) * 0.3) * 6000).astype("<i2").tobytes()
@@ -583,6 +585,16 @@ class SilentLaneTests(unittest.IsolatedAsyncioTestCase):
         f.offer(img.tobytes(), img.size, now=105.0)
         self.assertEqual(f.compose(105.0).slices, 1)
 
+    def test_a_sharp_second_shows_the_same_frames_finer(self) -> None:
+        f = FrameStacker(4, "low")
+        for i in range(8):
+            f.offer(FRAME, (960, 540), now=100.0 + i / 8)
+        plain, sharp = f.compose(100.9), f.compose(100.9, sharp=True)
+        self.assertEqual((plain.frames, plain.slices, plain.size), (4, 1, (646, 486)))
+        self.assertEqual((sharp.frames, sharp.slices, sharp.size), (4, 4, (1286, 966)))
+        self.assertEqual(Image.open(io.BytesIO(sharp.jpeg)).size, sharp.size)
+        self.assertEqual(f.compose(110.0, sharp=True).slices, 1)  # no camera: a blank needs no detail
+
     def test_a_gap_in_its_speech_around_a_call_is_measured(self) -> None:
         rig = Rig(types.SimpleNamespace(events=[], stats={}))
         # speaks 0 to 10 s with a hole from 5.0 to 6.2; the patient speaks from 12 to 13
@@ -671,6 +683,8 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
             desk = MseDesk(menu)
             for name in desk.names:
                 self.assertIn(name, desk.rules())
+                self.assertIn(name, desk.rules(short=True))
+            self.assertLess(len(desk.rules(short=True)), len(desk.rules()) / 2)
         self.assertNotIn("get_time", rules(["note"]))
 
     async def test_refuses_bad_calls_and_never_invents(self) -> None:
@@ -796,6 +810,235 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(s.vad, "feed", return_value="start"), patch.object(s.engine, "interrupt", new=AsyncMock()) as hit:
                 await s._on_audio(LOUD, 16000, "patient-1")
                 self.assertEqual(hit.await_count, want)
+
+
+
+class QuickWinTests(Base):
+    async def units(self, n: int) -> None:
+        for _ in range(n):
+            self.eng.offer_frame(FRAME, (960, 540))
+            await self.eng.send_unit(b"\0" * minicpm55.UNIT_BYTES)
+            await self.until(lambda: self.eng.lag_units == 0)
+
+    async def test_one_second_in_five_is_sharp(self) -> None:
+        await self.begin(tools=MseDesk("lean"))
+        self.eng.pad_after_s = 1e9
+        await self.units(20)
+        self.assertEqual([i for i, u in enumerate(self.fake.units) if u["slices"] == 4], [4, 9, 14, 19])
+        self.assertEqual({u["size"] for u in self.fake.units}, {(646, 486), (1286, 966)})
+        self.assertEqual((self.eng.stats["sharp"], self.fake.closed), (4, []))
+        self.assertAlmostEqual(self.eng.gauge.rate, 95 + 55 + (307 - 55) / 5, delta=8)  # the gauge knows what it costs
+
+    async def test_sharp_is_off_when_told_and_when_all_is_sharp_already(self) -> None:
+        for kw in ({"sharp_every": 0}, {"detail": "high"}):
+            eng = MiniCPM55Engine("x", mode="tools", **kw)
+            self.assertEqual(eng.sharp_every, 0)
+
+    async def test_sharp_stops_when_it_makes_the_model_slow(self) -> None:
+        await self.begin(tools=MseDesk("lean"))
+        self.eng.pad_after_s = 1e9
+        for unit in (4, 5, 9):
+            self.eng._sharp = {unit}
+            self.eng._mind_sharp(unit, 900)
+        self.eng._sharp = {14}
+        self.eng._mind_sharp(13, 2000)  # a slow ordinary second is not its fault
+        self.assertEqual(self.eng.sharp_every, 0)
+        self.assertEqual(self.names().count("sharp_off"), 1)
+
+    async def test_short_wording_reaches_the_model_and_full_is_the_default(self) -> None:
+        prompt = str(HERE.parents[1] / "minicpm55" / "prompt.txt")
+        with patch.dict(os.environ, {"MC55_PROMPT_FILE": prompt}):
+            for wording in ("", "full", "short"):
+                with patch.dict(os.environ, {"MC55_PROMPT": wording}):
+                    eng = MiniCPM55Engine("", mode="tools", tools=MseDesk("lean"))
+                text = eng.init_message()["payload"]["system"]["segments"][1]["text"]
+                self.assertEqual("End every reply with one open question" in text, wording == "short")
+                self.assertEqual(len(text) < 2100, wording == "short", len(text))
+                self.assertIn("AI interviewer", text)
+
+
+class VisitMemoryTests(unittest.TestCase):
+    def fill(self) -> VisitMemory:
+        m = VisitMemory()
+        now = [0.0]
+        m.clock = lambda: now[0]
+        for at, who, text in (
+            (5, "it", "What brings you in today?"), (8, "you", "My sister Rosa made me come. She lives in Tulsa."), (12, "note", "sister Rosa brought him in"),
+            (60, "it", "How have you been sleeping?"), (64, "you", "About four hours a night, and I lie there going over things from work."),
+            (70, "note", "sleeps four hours a night"), (120, "note", "no, sleeps six hours a night"),
+            (300, "it", "Do you drink any alcohol?"), (304, "you", "No, never."),
+            (400, "it", "And your work?"), (404, "you", "They let me go in March, the whole plant shut down and nobody told us anything."),
+        ):  # fmt: skip
+            now[0] = float(at)
+            {"it": m.spoke, "you": m.heard, "note": m.note}[who](text)
+        return m
+
+    def test_finds_notes_words_and_the_question_that_was_answered(self) -> None:
+        m = self.fill()
+        for query, want in (("sister name", "Rosa"), ("where sister lives", "Tulsa"), ("sleep hours", "six hours"), ("alcohol drinking", "No, never."), ("lost job plant", "March")):
+            found, text = m.lookup(query)
+            self.assertTrue(found and want in text, (query, text))
+        self.assertIn("In minute 6, after you said", m.lookup("alcohol")[1])
+
+    def test_a_miss_is_a_miss_and_shows_what_is_there(self) -> None:
+        found, text = self.fill().lookup("medication dose")
+        self.assertFalse(found)
+        self.assertIn("no record", text)
+        self.assertIn("do not know", text)
+        self.assertIn("sister Rosa", text)  # it may only have used other words
+        self.assertEqual(VisitMemory().lookup("sleep"), (False, "There is no record of that. You do not know what they said about it."))
+        self.assertFalse(VisitMemory().lookup("")[0])
+
+    def test_answers_fit_into_a_tool_result(self) -> None:
+        m = VisitMemory()
+        for i in range(400):
+            m.spoke("And how did that make you feel about going back to work again? " * 4)
+            m.heard(f"work was hard {i} " * 40)
+            m.note(f"work trouble number {i} " * 12)
+        for query in ("work trouble", "zebra"):
+            self.assertLess(len(Answer("ok", m.lookup(query)[1]).wire()), 1150)
+        self.assertLess(len(m.summary()), 3600)
+
+    def test_summary_keeps_alerts_the_last_word_and_what_was_never_noted(self) -> None:
+        m = self.fill()
+        m.alert("thinks of ending his life")
+        m.topic("sleep")
+        text = m.summary()
+        for want in ("ending his life", "[min 1] sister Rosa", "six hours", "plant shut down", "Topics you have already opened: sleep.", "recall_visit_moments"):
+            self.assertIn(want, text)
+        self.assertNotIn("four hours a night;", text)  # corrected later
+        self.assertNotIn("How have you been sleeping", text)  # its own old lines invite repeating them
+        self.assertNotIn("recall_visit_moments", m.summary(look_up=False))
+        self.assertEqual(VisitMemory().summary(), "")
+
+    def test_a_long_visit_is_thinned_evenly_and_never_loses_an_alert(self) -> None:
+        m = VisitMemory()
+        now = [0.0]
+        m.clock = lambda: now[0]
+        for i in range(300):
+            now[0] = i * 10.0
+            m.note(" ".join(f"{w}{chr(97 + i % 26)}{chr(97 + i // 26)}" for w in ("fact", "alpha", "beta", "gamma")))
+            if i == 150:
+                m.alert("voice tells him to jump")
+        text = m.summary()
+        self.assertIn("voice tells him to jump", text)
+        minutes = [int(x) for x in re.findall(r"\[min (\d+)\]", text)]
+        self.assertLess(min(minutes), 4)
+        self.assertGreater(max(minutes), 46)
+        self.assertLess(len(text), 3300)
+
+    def test_picture_slots_are_the_engines(self) -> None:
+        # Checked against vision.cpp of llama.cpp-omni 0f7114f0, compiled by itself, on 3,006 sizes.
+        for size, most, want in (((640, 480), 1, (65, 10)), ((646, 486), 1, (65, 10)), ((1286, 966), 4, (326, 19)), ((896, 672), 4, (326, 19)), ((1548, 1164), 9, (652, 28))):
+            self.assertEqual(picture_slots(*size, most), want)
+
+    def test_gauge(self) -> None:
+        g = Gauge(131072)
+        kv = 2900
+        g.second(kv, 55)
+        seconds = 0
+        while not g.drops:
+            kv += 36
+            seconds += 1
+            gone = g.second(kv, 55) if g.used < g.full else g.second(kv - 6500, 55)
+        self.assertAlmostEqual(seconds / 60, 22.7, delta=0.3)  # not the hour that 36 a second suggests
+        self.assertAlmostEqual(gone, 131072 / 8 / 91, delta=3)
+        self.assertEqual(g.percent, 87)
+        self.assertEqual((Gauge(0).percent, Gauge(0).left_s, Gauge(0).span_s), (-1, -1, 0.0))
+
+
+class RememberTests(Base):
+    async def quick(self, seconds: int) -> None:
+        """Seconds of the visit as fast as the engine takes them."""
+        for _ in range(seconds):
+            self.eng.offer_frame(FRAME, (960, 540))
+            await self.eng.send_unit(b"\0" * minicpm55.UNIT_BYTES)
+            await self.until(lambda: self.eng.lag_units == 0)
+
+    async def start_quick(self, **env: str) -> None:
+        self.fake.unit_s = 0.0
+        self.fake.script = lambda now: {"calls": [{"name": "note", "arguments": {"text": "sister Rosa"}}]} if now["unit"] == 1 else {}
+        with patch.dict(os.environ, env):
+            await self.begin(tools=MseDesk("lean"))
+        self.eng.pad_after_s = 1e9
+
+    async def test_summary_goes_in_silently_every_few_minutes(self) -> None:
+        await self.start_quick(MC55_RECAP_MIN="1")
+        await self.quick(100)
+        self.assertEqual(self.fake.injected, [])  # due after 60 s; nobody is telling a story, so it waits 45 more
+        await self.quick(10)
+        self.assertEqual(len(self.fake.injected), 1)
+        self.assertIn("sister Rosa", self.fake.injected[0])
+        held = [i for i, u in enumerate(self.fake.units) if u["force_listen"]]
+        self.assertEqual(held, [104])  # only the second that carried it
+        self.assertEqual(self.eng.said, [])
+        row = next(r for r in self.eng.chart.rows.values() if r["name"] == "recap")
+        self.assertEqual(row["kind"], "guidance")
+        self.assertIn("recap", self.names())
+
+    async def test_nothing_new_is_not_sent_twice_but_does_not_fade(self) -> None:
+        await self.start_quick(MC55_RECAP_MIN="1")
+        await self.quick(110)
+        await self.quick(114)
+        self.assertEqual(len(self.fake.injected), 1)
+        await self.quick(20)
+        self.assertEqual(len(self.fake.injected), 2)
+
+    async def test_it_can_be_switched_off(self) -> None:
+        await self.start_quick(MC55_RECAP_MIN="0")
+        await self.quick(130)
+        self.assertEqual(self.fake.injected, [])
+
+    async def test_goes_in_while_the_patient_tells_a_story(self) -> None:
+        with patch.dict(os.environ, {"MC55_PATIENCE": "1"}):
+            await self.begin(tools=MseDesk("lean"))
+        self.eng.tools.memory.note("sister Rosa")
+        self.eng._since_recap = 299
+        self.eng._talked_s, self.eng._voice_on, self.eng._t_last_voice = 12.0, True, time.monotonic()
+        await self.eng.send_unit(b"\0" * minicpm55.UNIT_BYTES)
+        self.assertEqual(self.eng.stats["recaps"], 1)
+
+    async def test_never_between_a_short_answer_and_its_reply(self) -> None:
+        await self.begin(tools=MseDesk("lean"))
+        self.eng.tools.memory.note("sister Rosa")
+        self.eng._since_recap = 400
+        self.eng._talked_s, self.eng._t_last_voice = 1.2, time.monotonic()
+        await self.eng.send_unit(b"\0" * minicpm55.UNIT_BYTES)
+        self.assertEqual(self.eng.stats["recaps"], 0)
+
+    async def test_a_dropped_line_does_not_lose_the_visit(self) -> None:
+        self.fake.kill_at = 6
+        await self.begin(tools=MseDesk("lean"))
+        self.eng.tools.memory.note("sister Rosa")
+        self.eng.said.append("How are you?")
+        await self.mic(10, False)
+        await self.until(lambda: len(self.fake.inits) == 2)
+        text = self.fake.inits[1]["system"]["segments"][1]["text"]
+        self.assertIn("sister Rosa", text)
+        self.assertIn("Do not greet again", text)
+        self.assertNotIn("sister Rosa", json.dumps(self.fake.inits[0]))
+
+    async def test_full_memory_is_noticed_and_the_facts_survive(self) -> None:
+        self.fake.memory = 4000  # moments at which the stand-in drops its oldest part
+        await self.start_quick()
+        self.eng.gauge = minicpm55.Gauge(8192)
+        await self.quick(45)
+        self.assertGreaterEqual(self.eng.gauge.drops, 1)
+        self.assertGreater(self.eng.stats["forgot_s"], 0)
+        self.assertIn("memory_drop", self.names())
+        self.assertTrue(any(r["kind"] == "memory" for r in self.eng.chart.rows.values()))
+        self.assertIn("Rosa", self.eng.memory.lookup("sister")[1])
+        snap = self.eng.stream_snapshot()
+        self.assertEqual((snap["memory_drops"], snap["forgot_s"]), (self.eng.gauge.drops, self.eng.stats["forgot_s"]))
+
+    async def test_captions_feed_the_memory_with_the_right_question(self) -> None:
+        await self.begin(tools=MseDesk("lean"))
+        self.eng.memory.spoke("Who came with you?", 0.0)
+        n = self.eng.chart.speech("you", 2.0)
+        self.eng._caption(n, "My sister Rosa.")
+        self.eng.memory.spoke("That is kind of her.", self.eng.chart.spans[n]["t1"] + 1)
+        self.eng._caption(n, "She drove me.")  # the second half arrives after the reply has begun
+        self.assertEqual([(e.text, e.asked) for e in self.eng.memory.entries], [("My sister Rosa.", "Who came with you?"), ("She drove me.", "Who came with you?")])
 
 
 if __name__ == "__main__":

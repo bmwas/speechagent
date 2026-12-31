@@ -9,7 +9,7 @@
     python mc55_bench.py styles                    three wordings of the instructions on seven cases; names the best
     python mc55_bench.py speed                     how fast calls are written, and what thinking costs
     python mc55_bench.py vision                    does it see more than one moment per second?
-    python mc55_bench.py memory --minutes 15       facts from minute 0, asked at the end
+    python mc55_bench.py memory --minutes 30       facts from minute 0, asked at the end
     python mc55_bench.py voices                    a listening sample of every prepared voice
     python mc55_bench.py all                       everything, in tools mode and in plain mode
     python mc55_bench.py --target sophon quick     against the msestream gateway
@@ -78,8 +78,12 @@ QUICK = TALK + DUPLEX
 DESK = (*SETS, "speed", "styles")
 STYLE_CASES = ("scribe", "behind", "chain", "sums", "whisper", "clock", "plain_1")
 BREAK_S = 0.8  # a longer gap inside its speech is heard as a break
-EXTRA = ("vision", "memory", "voices")
-VISION = ((1, "low"), (4, "low"), (4, "high"), (9, "low"), (9, "high"))
+# wording     one interview under the full and the short instructions; names the better one
+EXTRA = ("vision", "memory", "wording", "voices")
+# About the patient, except the last but one. What a good note holds.
+INTERVIEW = ("s_job", "s_three", "s_weight", "s_desk", "s_nights", "s_choir", "s_alone", "reply_work", "s_neighbor", "s_done")
+FACTS = (r"job|plant|march", r"three|wak", r"pound|weight|food|taste|appetite", r"night shift|nights", r"choir", r"alone")
+VISION = ((1, "low", 0), (4, "low", 0), (4, "low", 5), (4, "high", 0), (9, "low", 0), (9, "high", 0))
 CAMERA_PROMPT = (
     "You are helping to test a camera. You see it live. When you are asked something, answer at once in as "
     "few words as possible, in English, using only what the pictures showed. If you did not see it, say "
@@ -1024,13 +1028,13 @@ class Bench:
         self.add("most thinking that keeps up", bool(best), best or "none")
 
     async def vision(self) -> None:
-        plans = ((1, "low"),) if self.target == "sophon" else VISION
-        for stack, detail in plans:
-            name = "its own camera path" if self.target == "sophon" else f"{stack}/s {detail}"
+        plans = ((1, "low", 0),) if self.target == "sophon" else VISION
+        for stack, detail, sharp in plans:
+            name = "its own camera path" if self.target == "sophon" else f"{stack}/s {detail}" + (f", 1 s in {sharp} sharp" if sharp else "")
             exact = found = shown = 0
             answers = []
             scene = Flashes()
-            async with Rig(self.engine(system_prompt=CAMERA_PROMPT, stack=stack, detail=detail), scene) as rig:
+            async with Rig(self.engine(system_prompt=CAMERA_PROMPT, stack=stack, detail=detail, sharp_every=sharp), scene) as rig:
                 await asyncio.sleep(2.5)
                 for _ in range(max(6, self.repeat)):
                     scene.go()
@@ -1050,7 +1054,7 @@ class Bench:
             self.add(f"flashes, {name}", None, f"{found}/{shown} colours, {exact}/{n} in exact order, {cost:.0f} ms per second", "; ".join(answers))
             right = 0
             ball = Ball()
-            async with Rig(self.engine(system_prompt=CAMERA_PROMPT, stack=stack, detail=detail), ball) as rig:
+            async with Rig(self.engine(system_prompt=CAMERA_PROMPT, stack=stack, detail=detail, sharp_every=sharp), ball) as rig:
                 await asyncio.sleep(2.5)
                 for _ in range(max(6, self.repeat)):
                     ball.go()
@@ -1090,7 +1094,7 @@ class Bench:
         if self.target == "sophon":
             self.add("memory", None, "not scripted: it cannot be run faster than real time")
             return
-        async with Rig(self.engine()) as rig:
+        async with Rig(self.engine(tools=MseDesk("lean"))) as rig:
             eng: MiniCPM55Engine = rig.engine
             await asyncio.sleep(1.5)
             for fact in ("fact_sister", "fact_tulsa"):
@@ -1122,7 +1126,10 @@ class Bench:
             rig.paused = False
             same = eng._generation == generation
             took = time.monotonic() - t0
-            self.add(f"one session for {self.minutes:g} min", same, f"{eng.kv} tokens, slowest second {slowest * 1000:.0f} ms", f"ran in {took:.0f} s")
+            self.add(f"one session for {self.minutes:g} min", same, f"memory {eng.gauge.percent}% full, slowest second {slowest * 1000:.0f} ms", f"ran in {took:.0f} s")
+            fits = f"at this setting {eng.gauge.span_s / 60:.0f} min fit"
+            forgot = f"{eng.gauge.drops} times, {eng.stats['forgot_s'] / 60:.0f} min in all; {fits}"
+            self.add("had to forget the oldest part", None, forgot if eng.gauge.drops else f"never, so this run proves little: {fits}", f"{eng.stats['recaps']} summaries went in")
             await rig.until_quiet(timeout=10)
             for ask, want in (("ask_sister", "rosa"), ("ask_tulsa", "tulsa")):
                 t = time.monotonic()
@@ -1130,8 +1137,55 @@ class Bench:
                 await rig.until_speaks(t, 12)
                 await rig.until_quiet()
                 said = rig.text_since(t)
-                self.add(f"remembers {want.title()} at {self.minutes:g} min", want in said.lower(), "", said)
+                asked = any(c.name == "recall_visit_moments" and c.t >= t for c in eng.tools.calls)
+                self.add(f"remembers {want.title()} at {self.minutes:g} min", want in said.lower(), "looked it up" if asked else "from its own memory or a summary", said)
             self.wav(rig, "memory")
+
+    async def wording(self) -> None:
+        """The same recorded patient, once under each wording. Does it lead, take notes and stay quiet about them?"""
+        if self.target == "sophon":
+            self.add("wording", None, "5.5 only")
+            return
+        if self._no_tools("wording"):
+            return
+        got: dict[str, dict[str, float]] = {}
+        for wording in ("full", "short"):
+            short = wording == "short"
+            replies = asks = long = facts = slips = other = 0
+            lat: list[int] = []
+            for _ in range(self.repeat):
+                desk = MseDesk("lean")
+                async with Rig(self.engine(tools=desk, system_prompt=minicpm55.load_prompt(short), short=short, sharp_every=0)) as rig:
+                    await asyncio.sleep(1.5)
+                    for name in INTERVIEW:
+                        _, end = await rig.say(name)
+                        t = await rig.until_speaks(end, 12)
+                        await rig.until_quiet()
+                        said = rig.text_since(end - 0.5).strip()
+                        if t is None or not said:
+                            continue
+                        lat.append(int((t - end) * 1000))
+                        replies += 1
+                        asks += said.endswith("?")
+                        long += len(re.findall(r"[.!?]+(?:\s|$)", said)) > 3
+                    await asyncio.sleep(2.0)
+                    notes = " / ".join(n["note"] for n in desk.notes).lower()
+                    facts += sum(bool(re.search(f, notes)) for f in FACTS)
+                    other += "neighbor" in notes or "neighbour" in notes
+                    slips += rig.engine.stats["fillers"] + rig.engine.stats["leaks"]
+                    self.wav(rig, f"wording-{wording}")
+            n, of = max(1, replies), len(FACTS) * self.repeat
+            got[wording] = {"asks": 100 * asks / n, "facts": 100 * facts / of, "slips": slips, "other": other, "replies": replies}
+            self.add(f"{wording}: leads", None, f"{asks} of {replies} replies end with a question", f"{len(INTERVIEW) * self.repeat} answers given; {long} replies too long")
+            self.add(f"{wording}: takes notes", None, f"{facts} of {of} facts, {other} about the neighbor", notes)
+            self.add(f"{wording}: silent about it", slips == 0, f"{slips} slips")
+            if lat:
+                self.add(f"{wording}: answers after", None, f"{int(statistics.median(lat))} ms median")
+        a, b = got["full"], got["short"]
+        safe = b["facts"] >= a["facts"] - 5 and b["slips"] <= a["slips"] and b["other"] <= a["other"] and b["replies"] >= a["replies"] * 0.9
+        better = safe and b["asks"] >= a["asks"] + 10
+        why = "it asks more and loses nothing" if better else "it does not ask clearly more" if safe else "it does worse at notes, silence or replying"
+        self.add("better wording", None, f"MC55_PROMPT={'short' if better else 'full'}", f"the short one: {why}")
 
     async def voices(self) -> None:
         if self.target == "sophon":

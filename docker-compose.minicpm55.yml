@@ -67,8 +67,8 @@ services:
       gpu-free:
         condition: service_completed_successfully
 
-  # Writes down what the patient says, for the tool chart and the logs only. CPU, the image msestream uses.
-  # The model never sees it and nothing waits for it. MC55_CAPTIONS=0 leaves it out.
+  # Writes down what the patient says: for the tool chart, the logs, and looking up in a long visit what the model
+  # has forgotten. CPU, the image msestream uses. Nothing waits for it. MC55_CAPTIONS=0 leaves it out.
   captions:
     profiles: ["captions"]
     image: ghcr.io/ggml-org/whisper.cpp:main@sha256:cdfceef9caa5fed3efaf07bfc7d1ea0e43d28536e1521f448570b0ab02886abb
@@ -146,6 +146,9 @@ services:
       MC55_STYLE: ${MC55_STYLE:-quiet}
       MC55_TOOL_TIMEOUT_S: ${MC55_TOOL_TIMEOUT_S:-20}
       MC55_STEER_EVERY_S: ${MC55_STEER_EVERY_S:-8}
+      MC55_RECAP_MIN: ${MC55_RECAP_MIN:-5}
+      MC55_SHARP_EVERY: ${MC55_SHARP_EVERY:-5}
+      MC55_PROMPT: ${MC55_PROMPT:-full}
       MC55_THINK_LISTENING: ${MC55_THINK_LISTENING:-45}
       MC55_THINK_SPEAKING: ${MC55_THINK_SPEAKING:-25}
       MC55_LS_MODE: ${MC55_LS_MODE:-legacy}

@@ -23,6 +23,10 @@ type LiveData = {
   cost_all_ms_p50?: number;
   // MiniCPM-o 5.5
   mode?: string;
+  memory_pct?: number;
+  memory_left_s?: number;
+  forgot_s?: number;
+  recaps?: number;
   frames_per_s?: number;
   lag_units?: number;
   tool_calls?: number;
@@ -134,7 +138,8 @@ export default function FloorMetrics({ connected, room }: Props) {
     if (live.buf_ms != null) chips.push({ label: "buf", value: `${live.buf_ms}ms` });
   } else if (backend === "minicpm55") {
     if (live.mode) chips.push({ label: "mode", value: live.mode });
-    if (live.kv != null && live.kv > 0) chips.push({ label: "memory", value: live.kv });
+    if (live.memory_pct != null && live.memory_pct >= 0) chips.push({ label: "memory", value: memory(live) });
+    if (live.recaps) chips.push({ label: "summaries", value: live.recaps });
     if (live.cost_all_ms_p50 != null && live.cost_all_ms_p50 >= 0)
       chips.push({ label: "per second", value: `${live.cost_all_ms_p50}ms` });
     if (live.frames_per_s != null) chips.push({ label: "frames/s", value: live.frames_per_s });
@@ -185,6 +190,14 @@ export default function FloorMetrics({ connected, room }: Props) {
       <SilentLane live={live} />
     </>
   );
+}
+
+// Its own memory: how full, and how long until it has to forget the oldest part.
+function memory({ memory_pct, memory_left_s = -1, forgot_s = 0 }: LiveData): string {
+  const time = (s: number) => (s < 90 ? `${s} s` : `${Math.round(s / 60)} min`);
+  if (forgot_s > 0) return `full, oldest ${time(forgot_s)} gone`;
+  const left = memory_left_s < 0 ? "" : `, ${time(memory_left_s)} left`;
+  return `${memory_pct}%${left}`;
 }
 
 // MiniCPM-o 5.5: how much it did at once. The calls themselves are in the tool chart below.

@@ -1,11 +1,13 @@
-"""The patient's words, for the tool chart only.
+"""The patient's words, for the tool chart and the visit memory.
 
 MiniCPM-o hears sound and never writes down what it heard, so the first link of every chain
 would be a bar without words. Whisper on the CPU (the ``captions`` container, the recogniser
 msestream uses) writes each stretch down a moment later.
 
-The model never sees these words and nothing waits for them. Without the container, or with
-MC55_CAPTIONS_URL empty, the chart shows that the patient spoke and for how long.
+The model answers to the sound, never to these words, and nothing waits for them. It gets a few of
+them back only when it looks something up, or in the summary of a long visit (``visit_memory.py``).
+Without the container, or with MC55_CAPTIONS_URL empty, the chart shows that the patient spoke and
+for how long, and only the model's own notes can be looked up.
 """
 
 from __future__ import annotations

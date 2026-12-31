@@ -88,6 +88,8 @@ Promtail parses the prefix, labels `agent` + `event` + `lane`, and stores `sessi
 | `mc55.caption` / `mc55.captions_down` | Your words were written down (how long it took) / the captions container did not answer; said once |
 | `mc55.chain` / `mc55.you` / `mc55.tool_in` | Finished-call story (`visit`, `row`, `story`); patient words; result reached the model |
 | `mc55.filler` / `mc55.leak` | It announced its silent work ("let me check") / said a tool's name or a colleague's role aloud |
+| `mc55.recap` / `mc55.memory_drop` | A private summary of the visit went in (`text`, `memory_pct`, `story`=1 while the patient was telling something) / the engine was full and forgot the oldest `seconds` |
+| `mc55.sharp_off` | Sharp pictures made the model slow (`last_ms`), so there are no more in this visit |
 | `mc55.look` / `mc55.steer` | `look_closer` enlarged one part of the picture for 4 s / private guidance was injected |
 | `mc55.case_start` / `mc55.case_pass` / `mc55.case_fail` / `mc55.test_done` | One of the 49 cases started, passed, or failed, then the set total |
 | `mc55.scene` / `mc55.scene_cue` / `mc55.scene_done` | Test visit from `/examples`: a scene began / a finding or instruction went in / the tester's verdict beside the chart's |

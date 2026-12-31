@@ -122,12 +122,14 @@ llama.cpp-omni serving `openbmb/MiniCPM-o-5_5-gguf` on one Ada. True full duplex
 
 | Knob | Value | Why |
 |---|---|---|
-| `MC55_QUANT` | `Q4_K_M` | Fits the 48 GB Ada. `Q8_0` needs `MC55_CTX=32768` and a new `setup`. |
-| `MC55_CTX` | `131072` | Visit memory in tokens: about an hour with camera (36 a second in the visit of 30 December). Lower if load OOMs. |
+| `MC55_QUANT` | `Q4_K_M` | Fits the 48 GB Ada. `Q8_0` needs a new `setup`; it should fit too, with 4 to 5 GB to spare (an estimate). |
+| `MC55_CTX` | `131072` | Visit memory in tokens: about 23 minutes with camera at `low` detail, `262144` about 47. Then the oldest eighth is dropped; see [a long visit](MINICPM55.md#a-long-visit). The engine's own `kv` number counts moments, not tokens, and is far too low. |
 | `MC55_MODE` | `tools` | Thinking + tools beside speech. `plain` is speech only. |
 | `MC55_VOICE` | `prentiss` | First start only. After that the page or `scripts/mc55.sh voice` decides. |
 | `MC55_VIDEO_STACK` | `4` | Frames packed into the one picture the engine takes each second. |
-| `MC55_VIDEO_DETAIL` | `low` | 64 vision tokens a second in total. `high` is slower. |
+| `MC55_VIDEO_DETAIL` | `low` | 64 vision tokens a second in total. `high`: about 320, so the memory fills four times as fast. |
+| `MC55_SHARP_EVERY` | `5` | With `low`: one second in five is sent at `high`. `0` = none. |
+| `MC55_PROMPT` | `full` | `short` = a third of the words; `test wording` compares them. |
 | `MC55_PICTURE_PREP` | `cpu` | Proven resize path. `gpu` is newer. |
 | `MC55_BARGE` | `client` | `model` lets the model alone decide when to stop. |
 | `MC55_BARGE_AFTER_S` | `0.7` | Seconds of the patient's voice that silence it. |
