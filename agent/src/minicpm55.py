@@ -50,6 +50,7 @@ from interview_tools import SPECS
 from mse_desk import LOCAL, make_tools, to_msestream
 from tool_chart import ToolChart
 from trace import trace_exc, trace_stream
+from unsaid import FRESH_S, reads_out
 from visit_memory import Gauge, VisitMemory, picture_slots
 
 LOG = logging.getLogger("minicpm55")
@@ -57,6 +58,8 @@ OUT_RATE = 24000
 UNIT_S = 1.0
 UNIT_BYTES = MODEL_RATE * 2
 VOICE_RMS = 300
+DOUBT_S = 1.2
+VOICE_MIN_S = 0.15  # a shorter sound is a click, a chair or a breath, not the patient taking the floor
 # Loopback only: never let a machine-wide proxy pick up the socket (websockets 15+ would).
 _WS_KW: dict[str, Any] = {"proxy": None} if int(websockets.__version__.split(".")[0]) >= 15 else {}
 
@@ -67,6 +70,10 @@ OPENING = (
 GUIDANCE = (
     "Private guidance for you, not from the patient. It replaces any earlier guidance. Do not reply to it and "
     "never mention it. Use it for your next question: "
+)
+NUDGE = (
+    "Private, not from the patient: they did not hear your last sentence, because it only told them what you see them "
+    "doing. That is for your notes. If they have just said something, respond to it. If not, ask your next open question."
 )
 # Words that would give the machinery away if the patient heard them.
 LEAK = re.compile(
@@ -87,7 +94,8 @@ FILLER = re.compile(
 DEFAULT_PROMPT = (
     "You are a psychiatrist talking with a patient for the first time, live, in American English. "
     "Speak calmly in one or two short sentences and ask one open question at a time. "
-    "A pause in the middle of an answer is not the end of it. If they interrupt, stop and listen."
+    "A pause in the middle of an answer is not the end of it. If they interrupt, stop and listen. "
+    "What you see is for you: never tell them what they are doing, wearing or looking like, unless they ask."
 )
 
 
@@ -281,11 +289,22 @@ class MiniCPM55Engine:
         self._since_recap = 0  # seconds of the visit
         self._recap_rev = 0
         self._hush_unit = -1  # the second that carries a summary: it only listens
+        # What it saw stays with it (unsaid.py).
+        self._private: deque[tuple[float, str]] = deque(maxlen=8)  # its own notes and what colleagues sent in
+        self._unsaid = False  # the present reply is not played: it was a private note, read out
+        self._doubt: list[tuple[str, int, int]] = []  # the first sound of a reply, until the patient's words are written down
+        self._t_doubt = 0.0
+        self._nudge = ""  # what it is told after that
+        self._t_nudge = 0.0
+        self._t_reply = 0.0  # when its last reply that was heard began
+        self._long = False  # it has marked that the patient is telling something long
+        self._onset_s = 0.0  # a sound too short to be a voice yet
+        self._t_onset = 0.0
         self.stats: dict[str, Any] = {
             "turns": 0, "barges": 0, "yield_ms": [], "yield_timeouts": 0, "talk_over": 0, "cut_in": 0, "held_units": 0,
             "tool_calls": 0, "tool_errors": 0, "tool_ms": [], "tool_while_speaking": 0, "think_chars": 0,
             "padded": 0, "dropped_units": 0, "late_units": 0, "reconnects": 0,
-            "tool_late": 0, "tool_repeats": 0, "leaks": 0, "steers": 0, "recaps": 0, "forgot_s": 0, "sharp": 0, "fillers": 0, "looks": 0,
+            "tool_late": 0, "tool_repeats": 0, "leaks": 0, "steers": 0, "recaps": 0, "forgot_s": 0, "sharp": 0, "fillers": 0, "looks": 0, "unsaid": 0, "told": 0,
             "calls_while": {"talking": 0, "listening": 0, "silence": 0},
         }  # fmt: skip
         # tools: calls being written, calls being worked on, and what happened, for the page and the tests
@@ -356,7 +375,7 @@ class MiniCPM55Engine:
             "turns": s["turns"], "barges": s["barges"], "yield_timeouts": s["yield_timeouts"],
             "talk_over": s["talk_over"], "cut_in": s["cut_in"], "held_units": s["held_units"], "tool_calls": s["tool_calls"],
             "tool_errors": s["tool_errors"], "tool_while_speaking": s["tool_while_speaking"],
-            "leaks": s["leaks"], "fillers": s["fillers"], "calls_while": s["calls_while"], "lane": self._lane_view(now), "screen": getattr(self.tools, "screen", ""),
+            "leaks": s["leaks"], "fillers": s["fillers"], "unsaid": s["unsaid"], "told": s["told"], "calls_while": s["calls_while"], "lane": self._lane_view(now), "screen": getattr(self.tools, "screen", ""),
             "both": self.duplex_summary(),
             "padded": s["padded"], "dropped_units": s["dropped_units"], "reconnects": s["reconnects"],
             "ttfa_ms": self._last_turn.get("ttfa_ms", -1),
@@ -662,6 +681,13 @@ class MiniCPM55Engine:
             return
         now = time.monotonic()
         voiced = bool(is_speech) and pcm_rms(pcm16) >= VOICE_RMS
+        took = len(pcm16) / 2 / sample_rate
+        if voiced and not self._voice_on:
+            # A click or a chair is loud for a moment. Until it lasts, the floor and the clock stay as they are.
+            self._onset_s = took + (self._onset_s if now - self._t_onset < 0.3 else 0.0)
+            self._t_onset = now
+            voiced = self._onset_s >= VOICE_MIN_S
+            took = self._onset_s
         if voiced:
             if not self._voice_on and self._turn_first_audio and 0 < now - self._turn_first_audio < 1.5:
                 self.stats["cut_in"] += 1  # it began just before the patient went on
@@ -669,11 +695,12 @@ class MiniCPM55Engine:
             if not self._voice_on:
                 self._t_voice_on = now
             self._voice_on = True
+            self._onset_s = 0.0
             self._t_last_voice = now
-            self._talked_s += len(pcm16) / 2 / sample_rate
+            self._talked_s += took
         elif self._voice_on and now - self._t_last_voice > 0.4:
             self._voice_on = False
-        self.captions.feed(pcm16, self.chart.speech("you", len(pcm16) / 2 / sample_rate) if voiced else 0)
+        self.captions.feed(pcm16, self.chart.speech("you", took) if voiced else 0)
         if self.ready:
             self._buf.extend(pcm16)
 
@@ -719,8 +746,12 @@ class MiniCPM55Engine:
         return None
 
     def pause_s(self) -> float:
-        """How long the patient may pause before it may answer: 0 for a short turn, 1.5 s after 8 s of talk, at most 2.5 s."""
-        return max(self.min_pause_s, self.patience * min(2.5, max(0.0, 0.25 * (self._talked_s - 2.0))))
+        """How long the patient may pause before it may answer: 0 for a short turn, 1.5 s after 8 s of talk, at most 2.5 s.
+
+        When the model has marked that something long is coming (``let_them_talk``), it is 2.5 s from the first word.
+        """
+        grown = 2.5 if self._long else min(2.5, max(0.0, 0.25 * (self._talked_s - 2.0)))
+        return max(self.min_pause_s, self.patience * grown)
 
     def _hold(self, now: float) -> bool:
         """Has the patient still got the floor? Then the engine makes the model listen for this second.
@@ -739,6 +770,7 @@ class MiniCPM55Engine:
     async def send_unit(self, pcm16: bytes) -> None:
         self._since_recap += 1
         await self._flush_recap(time.monotonic())
+        await self._flush_nudge()
         unit = self._unit_n
         body: dict[str, Any] = {"input_id": f"u{unit}", "audio_base64": pcm16_to_f32_b64(pcm16)}
         if self._camera_session:
@@ -790,6 +822,7 @@ class MiniCPM55Engine:
 
     async def finding(self, who: str, text: str) -> bool:
         """Something a colleague noticed without being asked."""
+        self._private.append((time.monotonic(), text))
         self._show("finding", name=who, text=text[:160])
         self.chart.add("finding", text, self._while(), who)
         return await self.inject(json.dumps({"from": who, "status": "observed", "result": text, "silent": True}))
@@ -837,6 +870,60 @@ class MiniCPM55Engine:
         self._note("recap", text=text, chars=len(text), kept=len(self.memory.entries), memory_pct=self.gauge.percent, story=int(story))
         self._show("guidance", text="Summary of the visit so far")
         self.chart.add("guidance", text, self._while(), "recap")
+
+    def _reads_out(self) -> str:
+        """The private note it is telling the patient. Empty when they asked, said it themselves, or nobody can tell."""
+        if self.mode != "tools" or not self.captions.working:
+            return ""  # without their words written down, it could be repeating what they said
+        now, at = time.monotonic(), self.chart._now()
+        since = self.chart._now() - (now - self._t_reply) if self._t_reply else 0.0
+        said = [e for e in self.memory.entries if e.kind == "heard" and e.at >= min(since, at - 60.0)]
+        lately = " ".join(e.text for e in said if e.at >= since)
+        if "?" in lately or (lately and self._t_nudge > self._t_last_voice):
+            return ""  # they asked it something, or it says the same again after it was told: then it means it
+        fresh = [text for t, text in self._private if self._turn_t0 - t < FRESH_S]
+        fresh += [w["text"] for w in self._writing.values() if "note" in w.get("text", "")]  # still being written
+        return reads_out(self._turn_text, fresh, " ".join(e.text for e in said))
+
+    def _keep_unsaid(self) -> bool:
+        """Before the first sound of a reply: a private note is not read to the patient. They hear nothing of it."""
+        note = "" if self._turn_first_audio or self._unsaid or not self.captions.settled else self._reads_out()
+        if not note:
+            return False
+        now = time.monotonic()
+        self.stats["unsaid"] += 1
+        self._note("unsaid", text=self._turn_text.strip()[:200], note=note[:200])
+        self._show("unsaid", text=self._turn_text.strip()[:160])
+        self.chart.add("unsaid", self._turn_text.strip())
+        self._unsaid = self._suppress = True  # the next second closes the turn
+        self._t_barge = now
+        self._talked_s, self._turn_after_s = self._talked_s + self._turn_after_s, 0.0  # their words are still unanswered
+        spoke = self._t_last_voice > self._t_reply
+        quiet_s = now - max(self._t_last_voice, self._t_reply, self.chart._t0)
+        if self._t_nudge <= max(self._t_last_voice, self._t_reply) and (spoke or quiet_s > 10):
+            self._nudge = NUDGE
+        if not self._turn_open:  # it was a short one, and is over already
+            self._drop_le = max(self._drop_le, self._end_unit)
+            self._reset_turn()
+        return True
+
+    def _settle_doubt(self) -> None:
+        """It sounds like a private note, but the patient's last words are not written down yet. That takes a second at most."""
+        if not self._doubt or not (self.captions.settled or time.monotonic() - self._t_doubt > DOUBT_S):
+            return
+        held, self._doubt = self._doubt, []
+        self._note("doubt", ms=_ms(self._t_doubt, time.monotonic()), settled=int(self.captions.settled))
+        for i, sound in enumerate(held):
+            self._on_audio(*sound, sure=i > 0 or not self.captions.settled)
+
+    async def _flush_nudge(self) -> None:
+        if not self._nudge or self._suppress or self.generating:
+            return
+        text, self._nudge = self._nudge, ""
+        if self._voice_on:
+            return  # they are talking again, which is better guidance
+        self._t_nudge = time.monotonic()
+        await self.inject(text)
 
     def _waits_for_answer(self, now: float) -> bool:
         """The patient has spoken, or is speaking, and it has not answered yet."""
@@ -900,6 +987,8 @@ class MiniCPM55Engine:
         elif kind == "response.tool_call.delta":
             text = "".join(str(s.get("text") or "") for s in ev.get("steps") or [])
             self.chart.wrote(f"{generation}:{ev.get('tool_call_id') or ''}", text)
+            if (job := self._writing.get(str(ev.get("tool_call_id") or ""))) is not None:
+                job["text"] = job.get("text", "") + text
             if unit >= 0:
                 self.second(unit)["call"] += len(text)
         elif kind == "response.think.end":
@@ -977,10 +1066,12 @@ class MiniCPM55Engine:
             self._note("tool_answered", name=self._owed["name"], ms=_ms(self._owed["t"], time.monotonic()))
             self._owed = None
         self._turn_text += text
+        if self._unsaid or self._keep_unsaid():
+            return
         if unit >= 0:
             self.second(unit)["said"] += text
 
-    def _on_audio(self, b64: str, unit: int, rate: int) -> None:
+    def _on_audio(self, b64: str, unit: int, rate: int, sure: bool = False) -> None:
         if not b64:
             return
         if self._suppress or 0 <= unit <= self._drop_le:
@@ -988,6 +1079,15 @@ class MiniCPM55Engine:
         pcm = f32_b64_to_pcm16(b64)
         if not pcm:
             return
+        if self._doubt:
+            self._doubt.append((b64, unit, rate))
+            return
+        if not sure and self._turn_text and not self._turn_first_audio:
+            if self._keep_unsaid():  # their words, or its note, may have come in since the first word of its own
+                return
+            if not self.captions.settled and self._reads_out():
+                self._doubt, self._t_doubt = [(b64, unit, rate)], time.monotonic()
+                return
         now = time.monotonic()
         loud = pcm_rms(pcm) >= 100  # a second of padding is not speech
         if unit >= 0 and loud:
@@ -1021,6 +1121,8 @@ class MiniCPM55Engine:
         if self._draining_since:
             if unit <= self._end_unit:
                 return  # late audio of the turn that just ended
+            self._t_doubt = 0.0
+            self._settle_doubt()
             self._finish_turn("done")
         if not self._turn_open:
             self._turn_open = True
@@ -1034,7 +1136,10 @@ class MiniCPM55Engine:
         if self._suppress or self._turn_open:
             self._end_unit = unit
             self._t_turn_over = time.monotonic()
-        if self._suppress:
+        if self._suppress and self._unsaid:
+            self._drop_le = max(self._drop_le, unit)
+            self._reset_turn()
+        elif self._suppress:
             took = _ms(self._t_barge, time.monotonic())
             self.stats["yield_ms"].append(took)
             self._note("yielded", yield_ms=took, how=why)
@@ -1048,10 +1153,13 @@ class MiniCPM55Engine:
             self._draining_since = time.monotonic()
 
     def _housekeeping(self) -> None:
+        self._settle_doubt()
         now = time.monotonic()
+        if self._doubt:
+            return
         if self._draining_since and now - self._draining_since > 1.2:
             self._finish_turn("done")
-        if self._suppress and now - self._t_barge > self.yield_max_s:
+        if self._suppress and not self._unsaid and now - self._t_barge > self.yield_max_s:
             self.stats["yield_timeouts"] += 1
             self._note("yield_timeout", waited_ms=_ms(self._t_barge, now))
             self._suppress = False
@@ -1059,6 +1167,16 @@ class MiniCPM55Engine:
 
     def _finish_turn(self, how: str) -> None:
         text = self._turn_text.strip()
+        if text and self._unsaid:
+            return self._reset_turn()  # nobody heard it
+        if self._turn_first_audio:
+            told = self._reads_out() if self.captions.settled else ""  # it got through, for instance before their words were written down
+            if told:
+                self.stats["told"] += 1
+                self._note("told", text=text[:300], note=told[:200])
+                self._show("told", text=text[:160])
+                self.chart.add("told", text)
+            self._t_reply, self._long = self._turn_t0, False
         if text:
             self.chart.said(text)
             self.memory.spoke(text, self.chart._now() - max(0.0, time.monotonic() - self._turn_t0))
@@ -1088,7 +1206,8 @@ class MiniCPM55Engine:
     def _reset_turn(self) -> None:
         self._turn_open = False
         self._draining_since = 0.0
-        self._suppress = False
+        self._suppress = self._unsaid = False
+        self._doubt = []
         self._force_listen = False
         self._turn_t0 = self._turn_first_audio = self._turn_last_audio = 0.0
         self._turn_text = ""
@@ -1119,6 +1238,8 @@ class MiniCPM55Engine:
         self.stats["calls_while"][self._while()] += 1
         if unit >= 0:
             self.second(unit)["calls"].append(name)
+        if name == "note" and isinstance(args, dict):
+            self._private.append((now, str(args.get("text") or "")))
         lean = getattr(self.tools, "menu", "") == "lean" and name not in LOCAL and isinstance(args, dict)
         port = to_msestream(name, args) if lean else None
         row = self.chart.call(f"{generation}:{call_id}", name, args, self._while(), wrote["write_ms"], port, unit)["n"]
@@ -1151,6 +1272,9 @@ class MiniCPM55Engine:
         t0 = time.monotonic()
         audio0 = self._turn_audio_ms
         late = False
+        if name == "let_them_talk":
+            self._long = True  # until it has answered them
+            self._note("long_story", talked_s=round(self._talked_s, 1))
         if name == "look_closer" and isinstance(args, dict):  # its own eyes: the next pictures are larger
             part = str(args.get("part") or "all")
             self.frames.focus(part)
@@ -1194,6 +1318,7 @@ class MiniCPM55Engine:
     # ---- playback ----------------------------------------------------------------------------
 
     async def pull_audio(self) -> list[tuple[bytes, int]]:
+        self._settle_doubt()
         out = list(self._out)
         self._out.clear()
         return out

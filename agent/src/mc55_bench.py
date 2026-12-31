@@ -1172,7 +1172,7 @@ class Bench:
                     notes = " / ".join(n["note"] for n in desk.notes).lower()
                     facts += sum(bool(re.search(f, notes)) for f in FACTS)
                     other += "neighbor" in notes or "neighbour" in notes
-                    slips += rig.engine.stats["fillers"] + rig.engine.stats["leaks"]
+                    slips += rig.engine.stats["fillers"] + rig.engine.stats["leaks"] + rig.engine.stats["told"]
                     self.wav(rig, f"wording-{wording}")
             n, of = max(1, replies), len(FACTS) * self.repeat
             got[wording] = {"asks": 100 * asks / n, "facts": 100 * facts / of, "slips": slips, "other": other, "replies": replies}

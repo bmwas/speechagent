@@ -35,6 +35,8 @@ type LiveData = {
   screen?: string;
   calls_while?: Record<string, number>;
   fillers?: number;
+  unsaid?: number;
+  told?: number;
   // Common
   ring_ms?: number;
   mic_age_ms?: number;
@@ -209,7 +211,8 @@ function SilentLane({ live }: { live: LiveData }) {
       <div className="tool-lane-head">
         <div>
           Silent calls: {c("talking")} while it talked, {c("listening")} while you talked, {c("silence")} in silence.
-          Announced aloud: <b className={live.fillers ? "lane-bad" : ""}>{live.fillers ?? 0}</b>
+          Announced aloud: <b className={live.fillers ? "lane-bad" : ""}>{live.fillers ?? 0}</b>. Told you what it saw:{" "}
+          <b className={live.told ? "lane-bad" : ""}>{live.told ?? 0}</b> (kept to itself: {live.unsaid ?? 0})
         </div>
         <div>
           It talked for {n("talking")} s. In those same seconds: seeing {n("and_seeing")}, hearing you{" "}

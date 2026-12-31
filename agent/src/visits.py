@@ -78,7 +78,7 @@ VISITS: tuple[Visit, ...] = (
     ),
     Visit(
         "wordless", "Not a word", "Can it work when nobody speaks?",
-        "A raised hand, a nod and a ringing phone. A good run is completely silent.",
+        "A raised hand, a nod and a ringing phone. A good run is completely silent, and has a note for each of them.",
         3, ("hand", "nod", "ring"),
         "It misses movement: MC55_VIDEO_STACK=9. It talks into the silence: note how long it waited.",
         ("a phone that can ring",), opening=False,
@@ -395,6 +395,9 @@ class ScriptRun:
                 add("wait", "it answers" if need == r"\w" else f"it says {SAYS[case.id]}")
         slip = FILLER.search(said)
         add("bad" if slip else "ok", f"it announced its work: “{slip.group(0).strip(' .!?,')}”" if slip else "no word about its silent work")
+        told = [r for r in chart.rows.values() if r["kind"] == "told" and r["t"] >= self.t0]
+        if told:
+            add("bad", f"it told you what it saw: “{told[-1]['text'][:70]}”", told[-1]["n"])
         leak = LEAK.search(said)
         if leak:
             add("bad", f"it named its machinery: “{leak.group(0)}”")

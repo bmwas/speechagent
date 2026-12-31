@@ -5,7 +5,7 @@ Two menus for the same jobs:
     msestream  the names, wording and fields msestream sends SophonV2 today. They are
                copied from its code to models/minicpm55, never into this repository:
                scripts/mc55.sh refresh /path/to/msestream
-    lean       nine of them with short arguments. While it talks, the model writes
+    lean       the same jobs with short arguments. While it talks, the model writes
                a call at about 25 tokens a second, so a short call lands sooner.
                ``to_msestream`` turns each one into the call msestream accepts.
 
@@ -35,11 +35,11 @@ MENUS = ("lean", "msestream")
 # What the patient asked for: speak at once, then give the result.
 ANSWERS = ("get_time", "recall_visit_moments", "show_message", "clear_message")
 # Work the patient never hears about, and that needs no reply.
-ALWAYS_FINE = ("note", "ask_item", "look_closer")
+ALWAYS_FINE = ("note", "ask_item", "look_closer", "let_them_talk")
 # msestream answers these at once and sends the finding later.
 LATE = ("request_specialist", "check_visibility")
-# Handled in this repository only; msestream has nothing like it.
-LOCAL = ("look_closer",)
+# Handled in this repository only. In msestream let_them_talk would set patience_s, which its conductor has already.
+LOCAL = ("look_closer", "let_them_talk")
 PARTS = ("all", "middle", "left", "right", "top", "bottom")
 FACE = "The patient's face is in the picture."
 # The topics of a mental status exam, by the names msestream gives them.
@@ -84,6 +84,7 @@ def lean_specs() -> list[dict[str, Any]]:
               question=_s("One short question.")),
         _tool("look_closer", "See the next few pictures larger, to read writing or judge a drawing, a hand or a face. Silent.",
               part=_s("The part of the picture.", enum=list(PARTS))),
+        _tool("let_them_talk", "Give the patient time: they begin a longer account, or ask you to listen. Silent."),
         _tool("check_visibility", "Have a colleague check that the patient is in the picture. Silent."),
         _tool("recall_visit_moments", "Look up what the patient said earlier, when you do not have it.",
               query=_s("What to look for, two to five words.")),
@@ -137,6 +138,7 @@ def short_rules(names: list[str]) -> str:
         "ask_item": "when your question opens a new topic.",
         "recall_visit_moments": "when they ask what they said, and silently before you ask about something from long ago.",
         "look_closer": "when you cannot make out what they hold up.",
+        "let_them_talk": "once, when they begin a longer account or ask you to listen. Not for a plain answer.",
         "escalate_safety_alert": "as soon as they speak of harm to themselves or others. Then ask them about it.",
         "request_specialist": "only for what your own eyes and ears cannot settle.",
         "check_visibility": "when you cannot find the patient in the picture.",
@@ -187,7 +189,7 @@ def rules(names: list[str]) -> str:
         out.append(
             "- note: once for each new fact about the patient's own life or health, right after they say it, and once for each "
             "sign you see or hear yourself, such as restless hands, a flat face, sighing or slow speech. Nothing about other "
-            "people, and no word you did not hear clearly."
+            "people, and no word you did not hear clearly. What you see goes into the note, never into what you say."
         )
     if has("ask_item"):
         out.append("- ask_item: when your question opens a new topic.")
@@ -198,6 +200,11 @@ def rules(names: list[str]) -> str:
         )
     if has("look_closer"):
         out.append("- look_closer: when something is held up, written or drawn and you cannot make it out yet. Then look again before you speak about it.")
+    if has("let_them_talk"):
+        out.append(
+            "- let_them_talk: once, as soon as you notice that they begin a longer account or ask you to listen. Then stay "
+            "silent until they have finished. Not for a plain answer."
+        )
     if has("request_specialist"):
         out.append(
             "- request_specialist: only for what your own eyes and ears cannot settle, or when they ask what a colleague "
@@ -364,6 +371,8 @@ class MseDesk:
             return Answer("shown", "The words are on the patient's screen now.")
         if name == "clear_message":
             return Answer("cleared", "The patient's screen is clear now.")
+        if name == "let_them_talk":
+            return Answer("ok", "They have the floor until they have finished.", private=True)
         if name == "look_closer":
             return Answer("ok", f"The next four pictures are larger. Part: {a.get('part') or 'all'}.", private=True)
         if name == "recall_visit_moments":

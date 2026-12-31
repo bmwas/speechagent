@@ -812,6 +812,8 @@ async def api_live(request: Request):
         "screen": snap.get("screen"),
         "calls_while": snap.get("calls_while"),
         "fillers": snap.get("fillers"),
+        "unsaid": snap.get("unsaid"),
+        "told": snap.get("told"),
         # Common
         "ring_ms": round(getattr(playout, "ring_ms", 0), 1) if playout else 0,
         "mic_age_ms": snap.get("mic_age_ms"),

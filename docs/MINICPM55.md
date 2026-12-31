@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Experiments](EXPERIMENTS.md) · **MiniCPM-o 5.5** · [Other models](BACKENDS.md) · [Operations](OPERATIONS.md) · [Logs](OBSERVABILITY.md) · [Development](DEVELOPMENT.md)
 
-On this page: [commands](#commands-in-order-gpu-server) · [silent work](#silent-work-thinking-and-calling-tools-without-a-word) · [the ten tools](#the-ten-tools) · [the tool chart](#watch-it-on-the-page) · [Loki](#the-same-in-loki) · [the 49 cases](#the-49-cases) · [what tests what](#what-each-question-is-tested-by) · [files](#where-things-are) · [every setting](#every-setting) · [repair](#if-something-goes-wrong) · [port to msestream](#what-msestream-would-still-need)
+On this page: [commands](#commands-in-order-gpu-server) · [silent work](#silent-work-thinking-and-calling-tools-without-a-word) · [the eleven tools](#the-eleven-tools) · [the tool chart](#watch-it-on-the-page) · [Loki](#the-same-in-loki) · [the 49 cases](#the-49-cases) · [what tests what](#what-each-question-is-tested-by) · [files](#where-things-are) · [every setting](#every-setting) · [repair](#if-something-goes-wrong) · [port to msestream](#what-msestream-would-still-need)
 
 Runs next to the 4.5, native and Qwen paths and changes none of them. `.env` is not edited.
 
@@ -57,6 +57,20 @@ It also fetches OpenBMB's own instructions for the two lanes and copies msestrea
 | Short tools (`MC55_TOOLSET=lean`) | While it talks it writes about 25 tokens a second. A short call is done in about a second. |
 | A check on every reply | "Let me check", "one moment", "hmm" and tool names are counted on the page and in the logs (`mc55.filler`, `mc55.leak`). Grafana **Agent traces** also shows `mc55.look`, `mc55.steer`, `mc55.case_fail`, `mc55.test_done`, and `vad.bot_cut_in`. Traces use the async `SA_TRACE` writer and do not block the unit loop. |
 
+### What it sees, it keeps to itself
+
+It looks at the patient all the time and writes signs down as silent notes. It must not tell the patient what they are doing. On
+30 December it did so five times in one visit ("You coughed and covered your mouth"), and each time it was reading out the note it had just written.
+
+- **The prompt** says what the eyes are for: notes and the next question.
+- **The guard** (`agent/src/unsaid.py`) compares the first words of a reply with the notes and findings of the last seconds. A statement to
+  the patient that repeats one of them in words the patient did not use is not played, and the turn is closed. If the patient had said
+  something, it gets one private line to respond to that instead. No list of phrases.
+- **It lets through:** the patient's own words given back, answers to a question, questions, and reading aloud what is on paper. If the patient's last words
+  are not written down yet, the first sound of such a reply waits for them, 1.2 s at most. Other replies are never held.
+- **You see it** in the tool chart ("Kept to itself") and in Loki (`mc55.unsaid`). `mc55.told` means that one got through. It needs the captions
+  container: without it nothing is held back.
+
 ### A long visit
 
 Its own memory (`MC55_CTX`) fills with every second of sound and picture. When it is full, the engine drops the oldest eighth and goes
@@ -98,15 +112,16 @@ scripts/mc55.sh voices        # about 6 GB free on the card, two minutes
 scripts/mc55.sh voice own     # or choose "Own" on the page
 ```
 
-### The ten tools
+### The eleven tools
 
-`MC55_TOOLSET=lean`. Nine follow msestream's interviewer; `look_closer` exists only here. They keep everything in memory until the visit ends. Nothing reaches msestream. "Silent" means the patient must not notice the call.
+`MC55_TOOLSET=lean`. Nine follow msestream's interviewer; `look_closer` and `let_them_talk` exist only here. They keep everything in memory until the visit ends. Nothing reaches msestream. "Silent" means the patient must not notice the call.
 
 | Tool | For | Silent |
 | --- | --- | --- |
 | `note` | keep one new fact the patient told or showed | yes |
 | `ask_item` | mark the topic of the question it is asking | yes |
 | `request_specialist` | have a colleague look (`observer`), listen (`examiner`) or sum up (`formulator`) | yes |
+| `let_them_talk` | give the patient time when a longer account begins: 2.5 s of patience from the first word, until it has answered | yes |
 | `look_closer` | get one part of the picture larger, for four seconds | yes |
 | `check_visibility` | ask whether the patient is in the picture | yes |
 | `escalate_safety_alert` | alert the team when they speak of harm | yes |
@@ -336,7 +351,8 @@ A FAIL is a finding about the model unless the row says "could not run".
 Change `minicpm55.env`, then `scripts/start_speechagent.sh rebuild` (for `MC55_QUANT`, `MC55_CTX` and `MC55_PICTURE_PREP`: `scripts/start_speechagent.sh up`).
 
 - `MC55_PATIENCE`: how long a patient who tells a long story may pause. Short exchanges are not touched: 5.5 times those well by
-  itself. After 8 s of talk it waits 1.5 s, after 12 s or more 2.5 s, and meanwhile it goes on taking notes. `1.5` waits half as long again.
+  itself. After 8 s of talk it waits 1.5 s, after 12 s or more 2.5 s, and meanwhile it goes on taking notes. When it notices that a longer
+  account begins it calls `let_them_talk`, and the wait is 2.5 s from the first word. A sound under 0.15 s does not restart the wait. `1.5` waits half as long again.
 - `MC55_BARGE_AFTER_S`: how much of the patient's voice silences it. `MC55_BARGE=model`: the model alone decides.
 - `MC55_VIDEO_STACK=1|4|9` and `MC55_VIDEO_DETAIL=low|high`: use what `vision` shows is worth its cost.
 - `scripts/mc55.sh mode plain`: no thinking or tools. In this mode only, `MC55_LS_MODE=binary` with

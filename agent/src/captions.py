@@ -60,6 +60,16 @@ class Captions:
         self._jobs: asyncio.Queue[tuple[int, bytes]] = asyncio.Queue()
         self._task: asyncio.Task[None] | None = None
         self._down = False
+        self._open = 0  # stretches that are not written down yet
+
+    @property
+    def working(self) -> bool:
+        return self._task is not None and not self._down
+
+    @property
+    def settled(self) -> bool:
+        """Everything the patient has said so far is written down, so what they did not say is known too."""
+        return not self._n and not self._open
 
     def start(self) -> None:
         if self.url and self._task is None:
@@ -87,6 +97,7 @@ class Captions:
     def _send(self) -> None:
         if self._n and len(self._pcm) - self._quiet > SECOND // 8:
             self._jobs.put_nowait((self._n, bytes(self._pcm)))
+            self._open += 1
         self._lead = self._pcm[-LEAD:] if self._quiet >= LEAD else bytearray()
         self._pcm = bytearray()
 
@@ -100,6 +111,7 @@ class Captions:
                     else:
                         self._write(n, "")
                 finally:
+                    self._open -= 1
                     self._jobs.task_done()
 
     async def _ask(self, http: aiohttp.ClientSession, pcm: bytes) -> str:

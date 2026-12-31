@@ -268,6 +268,8 @@ const KIND: Record<Exclude<Row["kind"], "call">, string> = {
   finding: "Finding sent in",
   guidance: "Guidance sent in",
   announced: "Announced its silent work",
+  unsaid: "Kept to itself (you did not hear this)",
+  told: "Told you what it saw",
   scene: "Scene",
   memory: "It forgot",
 };
@@ -645,6 +647,11 @@ const Key = ({ kinds }: { kinds: Set<Row["kind"]> }) => (
     {kinds.has("announced") && (
       <span>
         <i className="mark announced" /> announced it
+      </span>
+    )}
+    {kinds.has("unsaid") && (
+      <span>
+        <i className="mark" /> kept to itself
       </span>
     )}
   </span>

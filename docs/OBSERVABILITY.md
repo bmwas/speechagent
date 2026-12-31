@@ -88,6 +88,9 @@ Promtail parses the prefix, labels `agent` + `event` + `lane`, and stores `sessi
 | `mc55.caption` / `mc55.captions_down` | Your words were written down (how long it took) / the captions container did not answer; said once |
 | `mc55.chain` / `mc55.you` / `mc55.tool_in` | Finished-call story (`visit`, `row`, `story`); patient words; result reached the model |
 | `mc55.filler` / `mc55.leak` | It announced its silent work ("let me check") / said a tool's name or a colleague's role aloud |
+| `mc55.unsaid` / `mc55.told` | It was about to tell the patient what it saw, and this was not played (`text`, `note`) / one got through: must stay empty |
+| `mc55.doubt` | Such a reply waited `ms` for the patient's last words to be written down |
+| `mc55.long_story` | It marked that a longer account begins: 2.5 s of patience from the first word |
 | `mc55.recap` / `mc55.memory_drop` | A private summary of the visit went in (`text`, `memory_pct`, `story`=1 while the patient was telling something) / the engine was full and forgot the oldest `seconds` |
 | `mc55.sharp_off` | Sharp pictures made the model slow (`last_ms`), so there are no more in this visit |
 | `mc55.look` / `mc55.steer` | `look_closer` enlarged one part of the picture for 4 s / private guidance was injected |

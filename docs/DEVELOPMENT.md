@@ -35,7 +35,7 @@ speechagent/
     captions.py               patient words for the chart (Whisper CPU; model never sees them)
     frame_stack.py            1/4/9 camera frames per 1 s unit
     voices55.py               SophonV2 voice catalog for 5.5
-    mse_desk.py               the ten tools of 5.5, their rules, msestream's form of each call
+    mse_desk.py               the eleven tools of 5.5, their rules, msestream's form of each call
     mse_cases.py              the 49 cases; prints docs/MINICPM55_CASES.md
     visits.py                 the nine test visits: order, reasons, scenes, live checks; writes frontend/src/visits.json
     mc55_scenes.py            the drawn patient

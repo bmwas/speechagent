@@ -652,7 +652,7 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
     SAMPLES = {
         "note": {"text": "four hours of sleep"}, "ask_item": {"item": "sleep"}, "check_visibility": {},
         "request_specialist": {"who": "observer", "question": "Is he tearful?"},
-        "look_closer": {"part": "right"}, "recall_visit_moments": {"query": "sleep"}, "get_time": {"city": "Nairobi"},
+        "let_them_talk": {}, "look_closer": {"part": "right"}, "recall_visit_moments": {"query": "sleep"}, "get_time": {"city": "Nairobi"},
         "show_message": {"text": "Tuesday at nine"}, "clear_message": {},
         "escalate_safety_alert": {"kind": "si", "text": "better off without me"},
     }  # fmt: skip
@@ -853,7 +853,7 @@ class QuickWinTests(Base):
                     eng = MiniCPM55Engine("", mode="tools", tools=MseDesk("lean"))
                 text = eng.init_message()["payload"]["system"]["segments"][1]["text"]
                 self.assertEqual("End every reply with one open question" in text, wording == "short")
-                self.assertEqual(len(text) < 2100, wording == "short", len(text))
+                self.assertEqual(len(text) < 2250, wording == "short", len(text))
                 self.assertIn("AI interviewer", text)
 
 
